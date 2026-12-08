@@ -4,3 +4,9 @@ build/
 .idea/
 *.iml
 .env
+
+# Local agent instructions and plans (not part of the repository)
+CLAUDE.md
+AGENTS.md
+docs/tasks/
+docs/PLAN-*.md
