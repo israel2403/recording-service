@@ -19,6 +19,8 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         mavenCentral()
+        // Until GitHub Packages is set up, consumers use `publishToMavenLocal` builds of nahuatl-shared.
+        mavenLocal { content { includeGroup("mx.edu.orizaba.nahuatlcorpus") } }
         maven {
             name = "nahuatlShared"
             url = uri("https://maven.pkg.github.com/israel2403/nahuatl-shared")
