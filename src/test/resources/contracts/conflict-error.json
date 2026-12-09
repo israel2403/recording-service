@@ -1,0 +1,15 @@
+{
+  "errors": [
+    {
+      "status": "409",
+      "code": "RESOURCE_ALREADY_EXISTS",
+      "title": "Resource already exists",
+      "meta": {
+        "sameContent": true
+      }
+    }
+  ],
+  "jsonapi": {
+    "version": "1.1"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "errors": [
+    {
+      "status": "422",
+      "code": "REQUIRED_FIELD",
+      "title": "Required field",
+      "source": {
+        "pointer": "/data/attributes/nahuatlText"
+      }
+    },
+    {
+      "status": "422",
+      "code": "DIGEST_MISMATCH",
+      "title": "Digest mismatch",
+      "source": {
+        "header": "Content-Digest"
+      }
+    }
+  ],
+  "jsonapi": {
+    "version": "1.1"
+  }
+}
