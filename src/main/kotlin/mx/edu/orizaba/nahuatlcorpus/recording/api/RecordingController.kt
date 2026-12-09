@@ -111,7 +111,7 @@ class RecordingController(
     ): ResponseEntity<String> {
         request.requireBodyType(wavMedia)
         request.accepts()
-        request.query()
+        request.query("style")
         val values = Collections.list(request.getHeaders("Content-Digest"))
         val source = ErrorSource(header = "Content-Digest")
         if (values.size > 1) reject(ErrorCode.INVALID_VALUE, source)
@@ -120,7 +120,9 @@ class RecordingController(
             is Outcome.Failure -> reject(parsed.error, source)
         }
         val contribution = id.uriId()
-        val take = uploadTake(actor.owner(), contribution, number.takeNumber(), digest, request.inputStream).value()
+        val take = uploadTake(
+            actor.owner(), contribution, number.takeNumber(), digest, request.inputStream, request.getParameter("style"),
+        ).value()
         return json(200, JsonApiDocument(data = JsonApiJson.encodeToJsonElement(take.resource(contribution))))
     }
 

@@ -1,5 +1,7 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.api
 
+import kotlinx.serialization.json.JsonPrimitive
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,7 +39,7 @@ class SharedContractTest {
         val take = Take(
             assertNotNull(TakeNumber.of(1).getOrNull()),
             assertNotNull(Sha256.fromHex("ab".repeat(32)).getOrNull()),
-            48_044, 500, 48_000, -15.5, false, Instant.parse("2026-12-07T23:15:05Z"),
+            48_044, 500, 48_000, -15.5, false, Instant.parse("2026-12-07T23:15:05Z"), TakeStyle.NORMAL,
         )
         val contribution = Contribution(id, 15, draft(), ContributionStatus.SUBMITTED, 4, listOf(take))
         val document = contribution.document(includeTakes = true)
@@ -47,5 +49,6 @@ class SharedContractTest {
         assertEquals(id.value + "-1", document.included?.single()?.id)
         val attributes = assertNotNull(document.included?.single()?.attributes)
         assertEquals(JsonNull, attributes["cleaned"])
+        assertEquals(JsonPrimitive("NORMAL"), attributes["style"])
     }
 }

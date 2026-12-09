@@ -1,5 +1,6 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.application
 
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import java.nio.file.Path
 import java.time.Clock
 import kotlin.test.Test
@@ -97,6 +98,25 @@ class RecordingUseCasesTest {
         assertEquals(ErrorCode.INVALID_STATE_TRANSITION, take(1, wav(3072)).problem().code)
         assertTrue(submitted.takes.all { original.original(it.digest) != null })
         assertEquals(listOf("CREATED", "TAKE_UPLOADED", "TAKE_UPLOADED", "TAKE_UPLOADED", "SUBMITTED"), repository.events)
+    }
+
+    @Test
+    fun storesEachTakeWithTheStyleFixedForItsNumber() {
+        create(actor, contribution, draft())
+        val upload = UploadTake(repository, FileSystemAudioStore(root), transactions, Clock.systemUTC())
+        fun take(index: Int, bytes: ByteArray, style: String?) =
+            upload(actor, contribution, number(index), digest(bytes), bytes.inputStream(), style)
+
+        assertEquals(TakeStyle.NORMAL, assertNotNull(take(1, wav(1024), null).getOrNull()).style)
+        assertEquals(TakeStyle.SLOWER, assertNotNull(take(2, wav(2048), "SLOWER").getOrNull()).style)
+        for (wrong in listOf("NORMAL", "slower", "FAST")) {
+            val problem = take(3, wav(4096), wrong).problem()
+            assertEquals(ErrorCode.INVALID_VALUE, problem.code)
+            assertEquals("style", problem.source?.parameter)
+        }
+        assertEquals(TakeStyle.EXPRESSIVE, assertNotNull(take(3, wav(4096), "EXPRESSIVE").getOrNull()).style)
+        assertEquals(listOf(TakeStyle.NORMAL, TakeStyle.SLOWER, TakeStyle.EXPRESSIVE),
+            repository.find(actor, contribution)?.takes?.map { it.style })
     }
 
     private fun number(value: Int) = requireNotNull(TakeNumber.of(value).getOrNull())

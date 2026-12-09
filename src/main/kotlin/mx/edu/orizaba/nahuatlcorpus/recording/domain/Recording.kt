@@ -7,6 +7,7 @@ import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionId
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionStatus
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.Sha256
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeNumber
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorSource
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.Outcome
@@ -30,6 +31,7 @@ data class Take(
     val peakDbfs: Double,
     val clipped: Boolean,
     val uploadedAt: Instant,
+    val style: TakeStyle,
 )
 
 data class CatalogEntry(val code: String, val label: String, val order: Int, val region: String? = null)

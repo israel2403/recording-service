@@ -103,8 +103,8 @@ internal class RecordingHttp(private val port: Int) {
         ).encodeToByteArray())
     }
 
-    fun upload(token: String, id: ContributionId, number: Int, wav: ByteArray): HttpResponse<ByteArray> =
-        request("PUT", path(id, number), token, wav, "audio/wav",
+    fun upload(token: String, id: ContributionId, number: Int, wav: ByteArray, style: String? = null): HttpResponse<ByteArray> =
+        request("PUT", path(id, number) + (style?.let { "?style=$it" } ?: ""), token, wav, "audio/wav",
             headers = mapOf("Content-Digest" to digest(wav).toContentDigest()))
 
     fun submit(token: String, id: ContributionId, version: Int): HttpResponse<ByteArray> =
@@ -139,3 +139,9 @@ internal fun HttpResponse<ByteArray>.sameContent(expected: Boolean) {
 
 internal fun HttpResponse<ByteArray>.contributionVersion(): Int = data().getValue("meta").jsonObject
     .getValue("version").jsonPrimitive.content.toInt()
+
+/** Asserts a JSON:API error and returns the query parameter it points at. */
+internal fun HttpResponse<ByteArray>.assertErrorSource(code: ErrorCode): String? {
+    assertError(code)
+    return document().errors?.first()?.source?.parameter
+}

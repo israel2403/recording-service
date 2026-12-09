@@ -19,6 +19,7 @@ import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionKind
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionStatus
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.Sha256
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeNumber
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TranslationState
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.UserId
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.getOrNull
@@ -76,16 +77,18 @@ class JdbcRecordingRepository(private val jdbc: JdbcClient) : ContributionReposi
     override fun storeTake(id: ContributionId, take: Take) {
         jdbc.sql("""
             INSERT INTO recording_service.takes (contribution_id, number, sha256, size_bytes,
-              duration_ms, sample_rate, peak_dbfs, clipped, uploaded_at)
-            VALUES (:id, :number, :digest, :size, :duration, :rate, :peak, :clipped, :uploaded)
+              duration_ms, sample_rate, peak_dbfs, clipped, uploaded_at, style)
+            VALUES (:id, :number, :digest, :size, :duration, :rate, :peak, :clipped, :uploaded, :style)
             ON CONFLICT (contribution_id, number) DO UPDATE SET
               sha256 = excluded.sha256, size_bytes = excluded.size_bytes,
               duration_ms = excluded.duration_ms, sample_rate = excluded.sample_rate,
-              peak_dbfs = excluded.peak_dbfs, clipped = excluded.clipped, uploaded_at = excluded.uploaded_at
+              peak_dbfs = excluded.peak_dbfs, clipped = excluded.clipped, uploaded_at = excluded.uploaded_at,
+              style = excluded.style
         """).param("id", id.uuid()).param("number", take.number.value)
             .param("digest", take.digest.toByteArray()).param("size", take.size)
             .param("duration", take.durationMs).param("rate", take.sampleRate).param("peak", take.peakDbfs)
-            .param("clipped", take.clipped).param("uploaded", take.uploadedAt.atOffset(ZoneOffset.UTC)).update()
+            .param("clipped", take.clipped).param("style", take.style.name)
+            .param("uploaded", take.uploadedAt.atOffset(ZoneOffset.UTC)).update()
         updateContribution(id)
     }
 
@@ -154,5 +157,6 @@ class JdbcRecordingRepository(private val jdbc: JdbcClient) : ContributionReposi
         requireNotNull(Sha256.fromBytes(getBytes("sha256")).getOrNull()),
         getLong("size_bytes"), getLong("duration_ms"), getInt("sample_rate"), getDouble("peak_dbfs"),
         getBoolean("clipped"), getObject("uploaded_at", OffsetDateTime::class.java).toInstant(),
+        TakeStyle.valueOf(getString("style")),
     )
 }

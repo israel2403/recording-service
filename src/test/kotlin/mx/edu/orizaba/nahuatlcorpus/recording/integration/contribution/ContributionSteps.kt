@@ -1,5 +1,8 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.integration.contribution
 
+import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.getOrNull
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeNumber
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
@@ -71,8 +74,9 @@ class ContributionSteps {
     fun takes() {
         for (number in 1..REQUIRED_TAKES) {
             val audio = wav((number * 2048).toShort())
-            val first = client.upload(token, id, number, audio)
-            val retry = client.upload(token, id, number, audio)
+            val style = TakeStyle.forTake(requireNotNull(TakeNumber.of(number).getOrNull())).name
+            val first = client.upload(token, id, number, audio, style)
+            val retry = client.upload(token, id, number, audio, style)
             assertEquals(200, first.statusCode())
             assertEquals(200, retry.statusCode())
             assertEquals(first.data(), retry.data())

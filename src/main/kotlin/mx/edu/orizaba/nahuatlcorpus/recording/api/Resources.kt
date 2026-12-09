@@ -45,6 +45,7 @@ internal fun Contribution.document(includeTakes: Boolean = false): JsonApiDocume
 internal fun Take.resource(id: ContributionId): ResourceObject<JsonObject> {
     val attributes = TakeAttributes(
         number.value, digest.toHex(), durationMs, sampleRate, peakDbfs, clipped, uploadedAt.toString(),
+        style = style,
     )
     val fields = JsonApiJson.encodeToJsonElement(attributes).jsonObject + ("cleaned" to JsonNull)
     return ResourceObject(type = "takes", id = takeId(id, this), attributes = JsonObject(fields))

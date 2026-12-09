@@ -23,10 +23,12 @@ import mx.edu.orizaba.nahuatlcorpus.shared.domain.MAX_TAKE_MS
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.MIN_TAKE_MS
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.Sha256
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeNumber
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.UserId
 import mx.edu.orizaba.nahuatlcorpus.shared.dsp.AudioMetrics
 import mx.edu.orizaba.nahuatlcorpus.shared.dsp.Pcm16
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
+import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorSource
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.Outcome
 
 class UploadTake(
@@ -40,9 +42,18 @@ class UploadTake(
         require(maxDurationMs in MIN_TAKE_MS..MAX_TAKE_MS)
     }
 
+    /**
+     * Stores take [number]. [style] is the style the client named for it; when the client
+     * names none, the take gets the style fixed for its number.
+     */
     operator fun invoke(
         owner: UserId, id: ContributionId, number: TakeNumber, expected: Sha256, input: InputStream,
+        style: String? = null,
     ): RecordingResult<Take> {
+        val requested = when (val resolved = resolveStyle(number, style)) {
+            is Outcome.Failure -> return resolved
+            is Outcome.Success -> resolved.value
+        }
         val initial = repository.find(owner, id) ?: return notFound()
         if (initial.status != ContributionStatus.RECEIVING &&
             initial.takes.none { it.number == number && it.digest == expected }
@@ -54,7 +65,7 @@ class UploadTake(
         }
         return staged.use { audio ->
             // Only bounded, validated PCM frames are materialized for the shared DSP metrics.
-            val take = when (val inspected = inspect(audio, number)) {
+            val take = when (val inspected = inspect(audio, number, requested)) {
                 is Outcome.Failure -> return@use inspected
                 is Outcome.Success -> inspected.value
             }
@@ -77,7 +88,20 @@ class UploadTake(
         }
     }
 
-    private fun inspect(audio: StagedAudio, number: TakeNumber): RecordingResult<Take> {
+    /**
+     * The style a take is stored with: the fixed style of its number, which the client
+     * may name but cannot change.
+     */
+    private fun resolveStyle(number: TakeNumber, requested: String?): RecordingResult<TakeStyle> {
+        val fixed = TakeStyle.forTake(number)
+        if (requested == null) return Outcome.Success(fixed)
+        val style = TakeStyle.parse(requested)
+        return if (style == fixed) Outcome.Success(fixed) else {
+            failure(ErrorCode.INVALID_VALUE, ErrorSource(parameter = "style"))
+        }
+    }
+
+    private fun inspect(audio: StagedAudio, number: TakeNumber, style: TakeStyle): RecordingResult<Take> {
         val info = audio.open().asSource().buffered().use { source ->
             when (val parsed = WavParser.parse(source)) {
                 is Outcome.Failure -> return failure(parsed.error)
@@ -97,7 +121,7 @@ class UploadTake(
         if (metrics.peakDbfs <= -50) return failure(ErrorCode.AUDIO_SILENT)
         return Outcome.Success(Take(
             number, audio.digest, audio.size, info.durationMs, rate, metrics.peakDbfs,
-            metrics.clippedRatio > 0, clock.instant().truncatedTo(ChronoUnit.MICROS),
+            metrics.clippedRatio > 0, clock.instant().truncatedTo(ChronoUnit.MICROS), style,
         ))
     }
 }

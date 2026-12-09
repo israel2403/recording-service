@@ -88,6 +88,21 @@ class RecordingApiIT {
     }
 
     @Test
+    fun takesCarryTheStyleFixedForTheirNumber() {
+        val id = id()
+        assertEquals(201, client.create(token, id).statusCode())
+        val upload = client.upload(token, id, 2, wav(2048), "SLOWER")
+        assertEquals(200, upload.statusCode())
+        assertEquals(JsonPrimitive("SLOWER"), upload.data().getValue("attributes").jsonObject["style"])
+        assertEquals(JsonPrimitive("NORMAL"),
+            client.upload(token, id, 1, wav(1024)).data().getValue("attributes").jsonObject["style"])
+        assertEquals("style", client.upload(token, id, 3, wav(4096), "SLOWER").assertErrorSource(ErrorCode.INVALID_VALUE))
+        assertEquals("style", client.upload(token, id, 3, wav(4096), "LOUD").assertErrorSource(ErrorCode.INVALID_VALUE))
+        val included = client.request("GET", "$CONTRIBUTIONS/${id.value}?include=takes", token)
+        assertTrue(included.body().decodeToString().contains("\"style\":\"SLOWER\""))
+    }
+
+    @Test
     fun validatesUploadStreamsRangesAndSupportsTakeReplacement() {
         val id = id()
         assertEquals(201, client.create(token, id).statusCode())

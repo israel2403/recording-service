@@ -18,6 +18,7 @@ import mx.edu.orizaba.nahuatlcorpus.recording.owner
 import mx.edu.orizaba.nahuatlcorpus.recording.ports.Transactions
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionStatus
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeNumber
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.getOrNull
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -70,7 +71,7 @@ class JdbcRecordingRepositoryIT {
         val owner = owner()
         assertTrue(repo.insert(owner, id, draft(), "ātl"))
         val take = Take(assertNotNull(TakeNumber.of(1).getOrNull()), digest(byteArrayOf(1)),
-            32_044, 333, 48_000, -12.0, false, Instant.parse("2026-12-07T23:15:05Z"))
+            32_044, 333, 48_000, -12.0, false, Instant.parse("2026-12-07T23:15:05Z"), TakeStyle.NORMAL)
         assertFailsWith<IllegalStateException> {
             transactions.run {
                 assertNotNull(repo.find(owner, id, lock = true))
