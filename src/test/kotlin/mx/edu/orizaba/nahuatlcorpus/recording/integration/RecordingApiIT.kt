@@ -1,0 +1,200 @@
+package mx.edu.orizaba.nahuatlcorpus.recording.integration
+
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import mx.edu.orizaba.nahuatlcorpus.recording.RecordingServiceApplicationIT
+import mx.edu.orizaba.nahuatlcorpus.recording.digest
+import mx.edu.orizaba.nahuatlcorpus.recording.id
+import mx.edu.orizaba.nahuatlcorpus.recording.owner
+import mx.edu.orizaba.nahuatlcorpus.recording.wav
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.MAX_TAKE_BYTES
+import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
+import org.junit.jupiter.api.AfterAll
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.context.annotation.Import
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(RecordingServiceApplicationIT.Containers::class)
+class RecordingApiIT {
+    @LocalServerPort
+    private var port: Int = 0
+
+    private val client get() = RecordingHttp(port)
+    private val user = owner()
+    private val token get() = environment.token(user)
+
+    @Test
+    fun catalogAuthenticatesAndSupportsConditionalRequests() {
+        val anonymous = client.request("GET", CATEGORIES)
+        anonymous.assertError(ErrorCode.AUTHENTICATION_REQUIRED)
+        assertEquals("Bearer", anonymous.headers().firstValue("WWW-Authenticate").orElseThrow())
+        client.request("GET", CATEGORIES, environment.token(user, role = "ADMIN"))
+            .assertError(ErrorCode.INSUFFICIENT_ROLE)
+        for (invalid in listOf(
+            "synthetic",
+            environment.token(user, issuer = "wrong"),
+            environment.token(user, audience = "wrong"),
+            environment.token(user, expires = Instant.now().minusSeconds(300)),
+        )) {
+            client.request("GET", CATEGORIES, invalid).assertError(ErrorCode.AUTHENTICATION_REQUIRED)
+        }
+        for (uri in listOf(CATEGORIES, VARIANTS)) {
+            val list = client.request("GET", uri, token)
+            assertEquals(200, list.statusCode())
+            assertTrue((list.document().data as JsonArray).isNotEmpty())
+            val tag = list.headers().firstValue("ETag").orElseThrow()
+            val cached = client.request("GET", uri, token, headers = mapOf("If-None-Match" to tag))
+            assertEquals(304, cached.statusCode())
+            assertTrue(cached.body().isEmpty())
+            client.request("GET", "$uri?bad=1", token).assertError(ErrorCode.UNSUPPORTED_QUERY_PARAMETER)
+        }
+        client.request("GET", "/api/v1/nonexistent", token).assertError(ErrorCode.RESOURCE_NOT_FOUND)
+        client.request("POST", CATEGORIES, token).assertError(ErrorCode.METHOD_NOT_ALLOWED)
+        client.request("GET", CATEGORIES, token, accept = "application/json").assertError(ErrorCode.NOT_ACCEPTABLE)
+    }
+
+    @Test
+    fun createsRetriesReadsAndDeletesOwnedDrafts() {
+        val id = id()
+        val created = client.create(token, id)
+        assertEquals(201, created.statusCode())
+        assertEquals("$CONTRIBUTIONS/${id.value}", created.headers().firstValue("Location").orElseThrow())
+        assertEquals(0, created.contributionVersion())
+        assertEquals(JsonPrimitive("RECEIVING"), created.data().getValue("attributes").jsonObject["status"])
+        client.create(token, id).sameContent(true)
+        client.create(token, id, "Different").sameContent(false)
+        client.create(token, id(), " āTL ").assertError(ErrorCode.DUPLICATE_EXPRESSION)
+        val other = environment.token(owner())
+        client.create(other, id).assertError(ErrorCode.RESOURCE_NOT_FOUND)
+        client.request("GET", "$CONTRIBUTIONS/${id.value}", other).assertError(ErrorCode.RESOURCE_NOT_FOUND)
+        client.request("DELETE", "$CONTRIBUTIONS/${id.value}", other).assertError(ErrorCode.RESOURCE_NOT_FOUND)
+        client.submit(token, id, 0).assertError(ErrorCode.TAKES_INCOMPLETE)
+        client.submit(token, id, 99).assertError(ErrorCode.VERSION_CONFLICT)
+        assertEquals(200, client.request("GET", "$CONTRIBUTIONS/${id.value}?include=takes", token).statusCode())
+        assertEquals(204, client.request("DELETE", "$CONTRIBUTIONS/${id.value}", token).statusCode())
+        client.request("GET", "$CONTRIBUTIONS/${id.value}", token).assertError(ErrorCode.RESOURCE_NOT_FOUND)
+    }
+
+    @Test
+    fun validatesUploadStreamsRangesAndSupportsTakeReplacement() {
+        val id = id()
+        assertEquals(201, client.create(token, id).statusCode())
+        val bytes = wav()
+        val upload = client.upload(token, id, 1, bytes)
+        assertEquals(200, upload.statusCode())
+        assertEquals(JsonNull, upload.data().getValue("attributes").jsonObject["cleaned"])
+        assertEquals(upload.data(), client.upload(token, id, 1, bytes).data())
+        assertEquals(JsonPrimitive(1), client.upload(token, id, 2, bytes).assertError(ErrorCode.DUPLICATE_TAKE)?.get("sameAs"))
+
+        val audio = client.request("GET", path(id, 1), token, accept = "audio/wav")
+        assertEquals(200, audio.statusCode())
+        assertContentEquals(bytes, audio.body())
+        val range = client.request("GET", path(id, 1) + "?version=original", token,
+            accept = "audio/wav", headers = mapOf("Range" to "bytes=4-15"))
+        assertEquals(206, range.statusCode())
+        assertEquals("bytes 4-15/${bytes.size}", range.headers().firstValue("Content-Range").orElseThrow())
+        assertContentEquals(bytes.copyOfRange(4, 16), range.body())
+        val invalidRange = client.request("GET", path(id, 1), token, accept = "audio/wav",
+            headers = mapOf("Range" to "bytes=999999-"))
+        invalidRange.assertError(ErrorCode.INVALID_VALUE, 416)
+        assertEquals("bytes */${bytes.size}", invalidRange.headers().firstValue("Content-Range").orElseThrow())
+        client.request("GET", path(id, 1) + "?version=cleaned", token, accept = "audio/wav")
+            .assertError(ErrorCode.RESOURCE_NOT_FOUND)
+        client.request("GET", path(id, 1), environment.token(owner()), accept = "audio/wav")
+            .assertError(ErrorCode.RESOURCE_NOT_FOUND)
+
+        assertEquals(200, client.upload(token, id, 1, wav(4096)).statusCode())
+        assertEquals(200, client.upload(token, id, 2, bytes).statusCode())
+        assertEquals(200, client.upload(token, id, 3, wav(8192)).statusCode())
+        val before = client.request("GET", "$CONTRIBUTIONS/${id.value}?include=takes", token)
+        assertEquals(3, assertNotNull(before.document().included).size)
+        assertEquals(4, before.contributionVersion())
+        val submitted = client.submit(token, id, before.contributionVersion())
+        assertEquals(200, submitted.statusCode())
+        assertEquals(5, submitted.contributionVersion())
+        assertEquals(submitted.data(), client.submit(token, id, before.contributionVersion()).data())
+        client.upload(token, id, 3, wav(12_000)).assertError(ErrorCode.INVALID_STATE_TRANSITION)
+        client.request("DELETE", "$CONTRIBUTIONS/${id.value}", token)
+            .assertError(ErrorCode.INVALID_STATE_TRANSITION)
+    }
+
+    @Test
+    fun malformedMetadataAndRejectedWavReturnCatalogErrors() {
+        val actor = token
+        val id = id()
+        val malformed = client.request("POST", CONTRIBUTIONS, actor, "{".encodeToByteArray())
+        malformed.assertError(ErrorCode.MALFORMED_JSON)
+        client.request("POST", CONTRIBUTIONS, actor, "{}".encodeToByteArray()).assertError(ErrorCode.INVALID_DOCUMENT)
+        client.request("POST", CONTRIBUTIONS, actor, "{}".encodeToByteArray(), "application/json")
+            .assertError(ErrorCode.UNSUPPORTED_MEDIA_TYPE)
+        client.request("POST", CONTRIBUTIONS, actor, """{"data":{"type":"takes"}}""".encodeToByteArray())
+            .assertError(ErrorCode.RESOURCE_TYPE_CONFLICT)
+        client.request("POST", CONTRIBUTIONS, actor,
+            """{"data":{"type":"contributions","attributes":{}}}""".encodeToByteArray())
+            .assertError(ErrorCode.REQUIRED_FIELD)
+        client.request("POST", CONTRIBUTIONS, actor,
+            """{"data":{"id":"${id.value}","type":"contributions","attributes":{"status":"SUBMITTED"}}}""".encodeToByteArray())
+            .assertError(ErrorCode.UNSUPPORTED_FIELD)
+        for ((relationship, code) in listOf(
+            "category" to ErrorCode.UNKNOWN_CATEGORY, "variant" to ErrorCode.UNKNOWN_VARIANT,
+        )) {
+            val type = if (relationship == "category") "categories" else "variants"
+            val category = if (relationship == "category") "unlisted" else "naturaleza"
+            val variant = if (relationship == "variant") "unlisted" else "zongolica-ver"
+            val document = """
+                {"data":{"id":"${id.value}","type":"contributions",
+                  "attributes":{"kind":"WORD","nahuatlText":"Tletl","translationState":"PENDING"},
+                  "relationships":{"category":{"data":{"type":"categories","id":"$category"}},
+                    "variant":{"data":{"type":"variants","id":"$variant"}}}}}
+            """.trimIndent()
+            val denied = client.request("POST", CONTRIBUTIONS, actor, document.encodeToByteArray())
+            denied.assertError(code)
+            assertEquals("/data/relationships/$relationship/data/id",
+                denied.document().errors?.first()?.source?.pointer, type)
+        }
+        client.request("POST", CONTRIBUTIONS, actor, """
+            {"data":{"id":"${id.value}","type":"contributions",
+              "attributes":{"kind":"WORD","nahuatlText":100,"translationState":"PENDING"}}}
+        """.trimIndent().encodeToByteArray()).assertError(ErrorCode.INVALID_TYPE)
+        assertEquals(201, client.create(actor, id).statusCode())
+
+        val byteArray = wav()
+        val path = path(id, 1)
+        client.request("PUT", path, actor, byteArray, "audio/wav").assertError(ErrorCode.DIGEST_REQUIRED)
+        client.request("PUT", path, actor, byteArray, "audio/wav",
+            headers = mapOf("Content-Digest" to digest(wav(4096)).toContentDigest())).assertError(ErrorCode.DIGEST_MISMATCH)
+        client.upload(actor, id, 0, byteArray).assertError(ErrorCode.INVALID_VALUE)
+        client.upload(actor, id, 1, byteArray.copyOf(byteArray.size - 1)).assertError(ErrorCode.AUDIO_CORRUPT)
+        client.upload(actor, id, 1, byteArray.copyOf().apply { this[22] = 2 }).assertError(ErrorCode.AUDIO_FORMAT_UNSUPPORTED)
+        client.upload(actor, id, 1, wav(frames = 100)).assertError(ErrorCode.AUDIO_TOO_SHORT)
+        client.upload(actor, id, 1, wav(frames = 48_000 * 31)).assertError(ErrorCode.AUDIO_TOO_LONG)
+        client.upload(actor, id, 1, wav(0)).assertError(ErrorCode.AUDIO_SILENT)
+        client.request("PUT", path, actor, ByteArray(MAX_TAKE_BYTES + 1), "audio/wav",
+            headers = mapOf("Content-Digest" to digest(byteArray).toContentDigest())).assertError(ErrorCode.REQUEST_TOO_LARGE)
+        assertFalse(client.request("GET", "$CONTRIBUTIONS/${id.value}?include=takes", actor)
+            .document().included.orEmpty().isNotEmpty())
+    }
+
+    companion object {
+        private val environment = RecordingTestEnvironment()
+        @DynamicPropertySource
+        @JvmStatic
+        fun properties(registry: DynamicPropertyRegistry) = environment.configure(registry)
+
+        @AfterAll
+        @JvmStatic
+        fun cleanup() = environment.close()
+    }
+}

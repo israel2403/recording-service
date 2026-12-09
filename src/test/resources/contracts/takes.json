@@ -1,0 +1,21 @@
+{
+  "data": {
+    "type": "takes",
+    "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee-1",
+    "attributes": {
+      "number": 1,
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "durationMs": 500,
+      "sampleRate": 48000,
+      "peakDbfs": -15.5,
+      "clipped": false,
+      "uploadedAt": "2026-12-07T23:15:05Z",
+      "cleaned": {
+        "status": "PENDING"
+      }
+    }
+  },
+  "jsonapi": {
+    "version": "1.1"
+  }
+}

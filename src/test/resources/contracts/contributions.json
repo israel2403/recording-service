@@ -1,0 +1,62 @@
+{
+  "data": {
+    "type": "contributions",
+    "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "attributes": {
+      "publicCode": "REG-000015",
+      "kind": "WORD",
+      "nahuatlText": "Tletl",
+      "translationState": "COMPLETE",
+      "spanishText": "Fuego",
+      "recordedAt": "2026-12-07T23:15:05Z",
+      "status": "SUBMITTED",
+      "deviceInfo": "Synthetic device"
+    },
+    "relationships": {
+      "category": {
+        "data": {
+          "type": "categories",
+          "id": "naturaleza"
+        }
+      },
+      "variant": {
+        "data": {
+          "type": "variants",
+          "id": "zongolica-ver"
+        }
+      },
+      "takes": {
+        "data": [
+          {
+            "type": "takes",
+            "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee-1"
+          }
+        ]
+      }
+    },
+    "meta": {
+      "version": 4
+    }
+  },
+  "included": [
+    {
+      "type": "takes",
+      "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee-1",
+      "attributes": {
+        "number": 1,
+        "sha256": "abababababababababababababababababababababababababababababababab",
+        "durationMs": 500,
+        "sampleRate": 48000,
+        "peakDbfs": -15.5,
+        "clipped": false,
+        "uploadedAt": "2026-12-07T23:15:05Z",
+        "cleaned": {
+          "status": "PENDING"
+        }
+      }
+    }
+  ],
+  "jsonapi": {
+    "version": "1.1"
+  }
+}

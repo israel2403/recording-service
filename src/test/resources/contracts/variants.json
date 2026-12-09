@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "type": "variants",
+      "id": "zongolica-ver",
+      "attributes": {
+        "labelEs": "Zongolica",
+        "region": "Veracruz",
+        "sortOrder": 1,
+        "active": true
+      }
+    }
+  ],
+  "jsonapi": {
+    "version": "1.1"
+  }
+}
