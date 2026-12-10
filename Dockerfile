@@ -1,6 +1,7 @@
 FROM eclipse-temurin:25-jre-noble
 WORKDIR /app
-RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --no-create-home app \
+RUN apt-get update && apt-get -y upgrade --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+ && groupadd --gid 10001 app && useradd --uid 10001 --gid app --no-create-home app \
  && mkdir -p /var/lib/recordings && chown 10001:10001 /var/lib/recordings
 COPY --chown=10001:10001 build/libs/recording-service.jar /app/application.jar
 USER 10001:10001
