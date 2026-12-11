@@ -5,6 +5,7 @@ import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import java.util.UUID
+import java.security.MessageDigest
 import mx.edu.orizaba.nahuatlcorpus.recording.api.ApiErrors
 import mx.edu.orizaba.nahuatlcorpus.recording.domain.Problem
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.UserId
@@ -31,6 +32,8 @@ import org.springframework.security.oauth2.jwt.JwtValidators
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter
 import org.springframework.security.web.AuthenticationEntryPoint
+import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.access.intercept.AuthorizationFilter
 import org.springframework.security.web.access.AccessDeniedHandler
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
@@ -56,22 +59,49 @@ class SecurityConfiguration {
     }
 
     @Bean
-    fun recordingChain(http: HttpSecurity): org.springframework.security.web.SecurityFilterChain {
-        val unauthorized = AuthenticationEntryPoint { _, response, _ ->
-            response.setHeader("WWW-Authenticate", "Bearer")
-            response.problem(ErrorCode.AUTHENTICATION_REQUIRED, ErrorSource(header = "Authorization"))
+    @Order(1)
+    fun feedChain(http: HttpSecurity, @Value("\${recording.feed.token:}") token: String): SecurityFilterChain {
+        val expected = token.takeIf { it.isNotBlank() }?.let(::digest)
+        val bearer = Regex("Bearer ([A-Za-z0-9._~+/=-]+)", RegexOption.IGNORE_CASE)
+        val authenticate = object : OncePerRequestFilter() {
+            override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
+                val headers = request.getHeaders("Authorization")
+                val header = if (headers.hasMoreElements()) headers.nextElement() else null
+                val supplied = header?.let { bearer.matchEntire(it)?.groupValues?.get(1) }
+                if (expected == null || supplied == null || headers.hasMoreElements() ||
+                    !MessageDigest.isEqual(expected, digest(supplied))
+                ) {
+                    response.unauthorized()
+                    return
+                }
+                chain.doFilter(request, response)
+            }
         }
-        val forbidden = AccessDeniedHandler { _, response, _ -> response.problem(ErrorCode.INSUFFICIENT_ROLE) }
+        return http.securityMatcher("/internal/**")
+            .csrf { it.disable() }
+            .requestCache { it.disable() }
+            .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
+            .addFilterBefore(authenticate, AuthorizationFilter::class.java)
+            .authorizeHttpRequests {
+                it.requestMatchers(HttpMethod.GET, "/internal/v1/events").permitAll().anyRequest().denyAll()
+            }
+            .exceptionHandling { it.authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden) }
+            .build()
+    }
+
+    @Bean
+    @Order(2)
+    fun recordingChain(http: HttpSecurity): SecurityFilterChain {
         val converter = JwtAuthenticationConverter()
         converter.setJwtGrantedAuthoritiesConverter { jwt ->
-            if ((jwt.claims["roles"] as? List<*>)?.contains("CONTRIBUTOR") == true) {
-                listOf(SimpleGrantedAuthority("ROLE_CONTRIBUTOR"))
-            } else emptyList()
+            jwt.recordingRoles().map { SimpleGrantedAuthority("ROLE_$it") }
         }
         return http
             .authorizeHttpRequests { rules ->
                 rules.dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                     .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/api/v1/catalog/**", "/api/v1/contributions/{id}",
+                        "/api/v1/contributions/{id}/takes/{n}/audio").hasAnyRole("CONTRIBUTOR", "SPECIALIST")
                     .requestMatchers("/api/v1/**").hasRole("CONTRIBUTOR")
                     .anyRequest().denyAll()
             }
@@ -86,6 +116,16 @@ class SecurityConfiguration {
             .build()
     }
 
+    private val unauthorized = AuthenticationEntryPoint { _, response, _ -> response.unauthorized() }
+    private val forbidden = AccessDeniedHandler { _, response, _ -> response.problem(ErrorCode.INSUFFICIENT_ROLE) }
+
+    private fun HttpServletResponse.unauthorized() {
+        setHeader("WWW-Authenticate", "Bearer")
+        problem(ErrorCode.AUTHENTICATION_REQUIRED, ErrorSource(header = "Authorization"))
+    }
+
+    private fun digest(token: String) = MessageDigest.getInstance("SHA-256").digest(token.toByteArray())
+
     private fun HttpServletResponse.problem(code: ErrorCode, source: ErrorSource? = null) {
         status = code.httpStatus
         contentType = JSON_API_MEDIA_TYPE
@@ -94,6 +134,9 @@ class SecurityConfiguration {
         outputStream.write(ApiErrors.body(listOf(Problem(code, source)), getHeader("X-Request-Id")).toByteArray())
     }
 }
+
+internal fun Jwt.recordingRoles(): List<String> =
+    (claims["roles"] as? List<*>).orEmpty().filterIsInstance<String>().filter { it == "CONTRIBUTOR" || it == "SPECIALIST" }
 
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)

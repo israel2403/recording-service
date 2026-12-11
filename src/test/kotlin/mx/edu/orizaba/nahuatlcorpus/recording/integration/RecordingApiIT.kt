@@ -7,6 +7,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,7 +29,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["recording.feed.token=fixture-service-token"])
 @Import(RecordingServiceApplicationIT.Containers::class)
 class RecordingApiIT {
     @LocalServerPort
@@ -200,6 +204,74 @@ class RecordingApiIT {
             headers = mapOf("Content-Digest" to digest(byteArray).toContentDigest())).assertError(ErrorCode.REQUEST_TOO_LARGE)
         assertFalse(client.request("GET", "$CONTRIBUTIONS/${id.value}?include=takes", actor)
             .document().included.orEmpty().isNotEmpty())
+    }
+
+    @Test
+    fun specialistsCanReadOtherContributorsAndRangeRequestsButCannotWrite() {
+        val id = id()
+        assertEquals(201, client.create(token, id).statusCode())
+        val bytes = wav()
+        assertEquals(200, client.upload(token, id, 1, bytes).statusCode())
+        val specialist = environment.token(owner(), role = "SPECIALIST")
+        val resource = "$CONTRIBUTIONS/${id.value}"
+        assertEquals(200, client.request("GET", CATEGORIES, specialist).statusCode())
+        val read = client.request("GET", "$resource?include=takes", specialist)
+        assertEquals(200, read.statusCode())
+        assertEquals(1, assertNotNull(read.document().included).size)
+        assertContentEquals(bytes, client.request("GET", path(id, 1), specialist, accept = "audio/wav").also {
+            assertEquals(200, it.statusCode())
+        }.body())
+        val range = client.request("GET", path(id, 1), specialist, accept = "audio/wav",
+            headers = mapOf("Range" to "bytes=4-15"))
+        assertEquals(206, range.statusCode())
+        assertContentEquals(bytes.copyOfRange(4, 16), range.body())
+        client.create(specialist, id()).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        client.submit(specialist, id, 1).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        client.request("DELETE", resource, specialist).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        client.upload(specialist, id, 2, wav()).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        val other = environment.token(owner())
+        client.request("GET", resource, other).assertError(ErrorCode.RESOURCE_NOT_FOUND)
+        client.request("GET", path(id, 1), other, accept = "audio/wav").assertError(ErrorCode.RESOURCE_NOT_FOUND)
+    }
+
+    @Test
+    fun feedAuthenticatesValidatesAndPagesEvents() {
+        val url = "/internal/v1/events"
+        val feedToken = "fixture-service-token"
+        fun page(query: String = "") = client.request("GET", url + query, feedToken, accept = "application/json").let {
+            assertEquals(200, it.statusCode())
+            assertEquals("application/json", it.headers().firstValue("Content-Type").orElse("").substringBefore(';'))
+            Json.parseToJsonElement(it.body().decodeToString()).jsonObject
+        }
+        client.request("GET", url).assertError(ErrorCode.AUTHENTICATION_REQUIRED)
+        client.request("GET", url, token).assertError(ErrorCode.AUTHENTICATION_REQUIRED)
+        client.request("GET", url, "wrong").assertError(ErrorCode.AUTHENTICATION_REQUIRED)
+        client.request("GET", CATEGORIES, feedToken).assertError(ErrorCode.AUTHENTICATION_REQUIRED)
+        for ((query, parameter) in listOf("after=-1" to "after", "after=9223372036854775808" to "after",
+            "after=1&after=2" to "after", "limit=0" to "limit", "limit=501" to "limit", "limit=abc" to "limit")) {
+            val response = client.request("GET", "$url?$query", feedToken)
+            response.assertError(ErrorCode.INVALID_VALUE, 400)
+            assertEquals(parameter, response.document().errors?.single()?.source?.parameter)
+        }
+        val after = page("?limit=500").getValue("lastSeq").jsonPrimitive.long
+        val id = id()
+        val name = "Á".repeat(201)
+        assertEquals(201, client.create(environment.token(user, name = "  $name  "), id).statusCode())
+        assertEquals(204, client.request("DELETE", "$CONTRIBUTIONS/${id.value}", token).statusCode())
+
+        val first = page("?after=$after&limit=1")
+        val event = first.getValue("events").jsonArray.single().jsonObject
+        val cursor = first.getValue("lastSeq").jsonPrimitive.long
+        assertEquals(cursor, event.getValue("seq").jsonPrimitive.long)
+        assertTrue(cursor > after)
+        assertEquals(JsonPrimitive(1), event["version"])
+        assertEquals(JsonPrimitive("ContributionAnnounced"), event["type"])
+        assertEquals(JsonPrimitive(name.take(200)), event.getValue("data").jsonObject["contributorName"])
+        val second = page("?after=$cursor")
+        assertEquals(JsonPrimitive("ContributionDeleted"), second.getValue("events").jsonArray.single().jsonObject["type"])
+        val last = second.getValue("lastSeq").jsonPrimitive.long
+        assertEquals(emptyList(), page("?after=$last").getValue("events").jsonArray.toList())
+        assertEquals(JsonPrimitive(last), page("?after=$last")["lastSeq"])
     }
 
     companion object {

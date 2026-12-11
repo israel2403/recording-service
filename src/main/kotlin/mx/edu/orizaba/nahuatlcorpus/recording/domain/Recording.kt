@@ -7,6 +7,7 @@ import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionId
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionStatus
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.Sha256
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeNumber
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.UserId
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorSource
@@ -20,7 +21,15 @@ data class Contribution(
     val status: ContributionStatus,
     val version: Int,
     val takes: List<Take>,
+    val createdAt: Instant,
+    val updatedAt: Instant,
+    val contributorName: String?,
 )
+
+sealed interface Reader {
+    data class Owner(val id: UserId) : Reader
+    data object Specialist : Reader
+}
 
 data class Take(
     val number: TakeNumber,

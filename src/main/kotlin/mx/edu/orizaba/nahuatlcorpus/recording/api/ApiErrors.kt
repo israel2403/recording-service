@@ -54,8 +54,8 @@ class ErrorAdvice {
             .header("Cache-Control", "no-store")
             .header("Vary", "Accept")
         error.contentRange?.let { response.header("Content-Range", it) }
-        val rangeStatus = error.status.takeIf { error.contentRange != null }
-        return response.body(ApiErrors.body(error.problems, request.getHeader("X-Request-Id"), rangeStatus))
+        val statusOverride = error.status.takeIf { error.problems.size == 1 }
+        return response.body(ApiErrors.body(error.problems, request.getHeader("X-Request-Id"), statusOverride))
     }
 
     @ExceptionHandler(NoResourceFoundException::class)

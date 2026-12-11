@@ -67,7 +67,7 @@ class RecordingController(
     fun create(@AuthenticationPrincipal actor: Jwt, request: HttpServletRequest): ResponseEntity<String> {
         val data = request.resource()
         request.query()
-        val created = createContribution(actor.owner(), data.id(), data.createDraft()).value()
+        val created = createContribution(actor.owner(), data.id(), data.createDraft(), actor.claims["name"] as? String).value()
         return json(201, created.document(), "/api/v1/contributions/${created.id.value}")
     }
 
@@ -81,7 +81,7 @@ class RecordingController(
         if (include != null && include != "takes") {
             reject(ErrorCode.INVALID_VALUE, ErrorSource(parameter = "include"))
         }
-        return json(200, getContribution(actor.owner(), id.uriId()).value().document(includeTakes = include != null))
+        return json(200, getContribution(actor.reader(), id.uriId()).value().document(includeTakes = include != null))
     }
 
     @PatchMapping("/api/v1/contributions/{id}")
@@ -138,7 +138,7 @@ class RecordingController(
             "cleaned" -> reject(ErrorCode.RESOURCE_NOT_FOUND)
             else -> reject(ErrorCode.INVALID_VALUE, ErrorSource(parameter = "version"))
         }
-        val audio = getTakeAudio(actor.owner(), id.uriId(), number.takeNumber()).value()
+        val audio = getTakeAudio(actor.reader(), id.uriId(), number.takeNumber()).value()
         val range = range(request, audio.size)
         val offset = range?.first ?: 0L
         val length = range?.let { it.last - it.first + 1 } ?: audio.size

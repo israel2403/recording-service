@@ -41,7 +41,7 @@ class SharedContractTest {
             assertNotNull(Sha256.fromHex("ab".repeat(32)).getOrNull()),
             48_044, 500, 48_000, -15.5, false, Instant.parse("2026-12-07T23:15:05Z"), TakeStyle.NORMAL,
         )
-        val contribution = Contribution(id, 15, draft(), ContributionStatus.SUBMITTED, 4, listOf(take))
+        val contribution = Contribution(id, 15, draft(), ContributionStatus.SUBMITTED, 4, listOf(take), Instant.EPOCH, Instant.EPOCH, null)
         val document = contribution.document(includeTakes = true)
         val typed = JsonApiJson.decodeFromJsonElement<ResourceObject<ContributionAttributes>>(assertNotNull(document.data))
         assertEquals("contributions", typed.type)
