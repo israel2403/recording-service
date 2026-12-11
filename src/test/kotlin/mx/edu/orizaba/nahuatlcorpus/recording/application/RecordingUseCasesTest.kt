@@ -3,6 +3,10 @@ package mx.edu.orizaba.nahuatlcorpus.recording.application
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import java.nio.file.Path
 import java.time.Clock
+import java.time.Instant
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
+import mx.edu.orizaba.nahuatlcorpus.recording.ports.Outbox
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -38,12 +42,21 @@ class RecordingUseCasesTest {
     @TempDir
     lateinit var root: Path
     private val repository = FakeRepository()
-    private val transactions = object : Transactions {
-        override fun <T : Any> run(block: () -> T) = block()
+    private var inTransaction = false
+    private val published = mutableListOf<Triple<String, ContributionId, JsonObject>>()
+    private val outbox = Outbox { type, id, payload ->
+        assertTrue(inTransaction)
+        published += Triple(type, id, payload)
     }
-    private val create = CreateContribution(repository, repository, transactions)
-    private val submit = SubmitContribution(repository, transactions)
-    private val delete = DeleteContribution(repository, transactions)
+    private val transactions = object : Transactions {
+        override fun <T : Any> run(block: () -> T): T {
+            inTransaction = true
+            try { return block() } finally { inTransaction = false }
+        }
+    }
+    private val create = CreateContribution(repository, repository, transactions, outbox)
+    private val submit = SubmitContribution(repository, transactions, outbox)
+    private val delete = DeleteContribution(repository, transactions, outbox)
     private val actor = owner()
     private val contribution = id()
 
@@ -59,6 +72,8 @@ class RecordingUseCasesTest {
         assertEquals(JsonPrimitive(contribution.value), duplicate.meta?.get("existingContributionId"))
         assertIs<Outcome.Success<Contribution>>(create(actor, id(), draft("Atl")))
         assertIs<Outcome.Success<Contribution>>(create(owner(), id(), draft()))
+        assertEquals(List(3) { "ContributionAnnounced" }, published.map { it.first })
+        assertEquals(JsonNull, published.first().third["contributorName"])
     }
 
     @Test
@@ -73,20 +88,23 @@ class RecordingUseCasesTest {
         assertEquals(ErrorCode.RESOURCE_NOT_FOUND, delete(owner(), contribution).problem().code)
         assertEquals(Outcome.Success(Unit), delete(actor, contribution))
         assertEquals(ErrorCode.RESOURCE_NOT_FOUND, submit(actor, contribution, 0).problem().code)
+        assertEquals(ErrorCode.RESOURCE_NOT_FOUND, delete(actor, contribution).problem().code)
+        assertEquals(listOf("ContributionAnnounced", "ContributionDeleted"), published.map { it.first })
+        assertEquals(JsonObject(mapOf("contributionId" to JsonPrimitive(contribution.value))), published.last().third)
     }
 
     @Test
     fun verifiesWavReplaysSameDigestAndSubmitsOnlyOnce() {
-        create(actor, contribution, draft())
+        create(actor, contribution, draft(), "  Ana López  ")
         val original = FileSystemAudioStore(root)
-        val upload = UploadTake(repository, original, transactions, Clock.systemUTC())
+        val upload = UploadTake(repository, original, transactions, Clock.systemUTC(), outbox)
         fun take(index: Int, bytes: ByteArray) = upload(actor, contribution, number(index), digest(bytes), bytes.inputStream())
         assertEquals(ErrorCode.AUDIO_TOO_SHORT, take(1, wav(frames = 14_399)).problem().code)
         assertEquals(ErrorCode.AUDIO_CORRUPT, take(1, wav().dropLast(1).toByteArray()).problem().code)
         assertEquals(ErrorCode.AUDIO_SILENT, take(1, wav(0)).problem().code)
         val bytes = wav(1024)
         val first = take(1, bytes)
-        assertIs<Outcome.Success<Take>>(first)
+        val stored = assertIs<Outcome.Success<Take>>(first).value
         assertEquals(first, take(1, bytes))
         assertEquals(JsonPrimitive(1), take(2, bytes).problem().meta?.get("sameAs"))
         assertIs<Outcome.Success<Take>>(take(2, wav(2048)))
@@ -96,6 +114,27 @@ class RecordingUseCasesTest {
         assertEquals(submitted, submit(actor, contribution, 3).getOrNull())
         assertEquals(ErrorCode.INVALID_STATE_TRANSITION, delete(actor, contribution).problem().code)
         assertEquals(ErrorCode.INVALID_STATE_TRANSITION, take(1, wav(3072)).problem().code)
+        assertEquals(listOf("ContributionAnnounced", "TakeStored", "TakeStored", "TakeStored", "ContributionSubmitted"),
+            published.map { it.first })
+        assertTrue(published.all { it.second == contribution })
+        val announcement = published.first().third
+        assertEquals(JsonPrimitive("Ana López"), announcement["contributorName"])
+        assertEquals(JsonPrimitive(actor.value), announcement["contributorId"])
+        assertEquals(JsonPrimitive(contribution.value), announcement["id"])
+        assertEquals(JsonPrimitive(1), announcement["publicCode"])
+        assertEquals(JsonNull, announcement["knownWord"])
+        assertEquals(JsonPrimitive(draft().recordedAt.toString()), announcement["recordedAt"])
+        assertEquals(JsonObject(mapOf(
+            "contributionId" to JsonPrimitive(contribution.value), "number" to JsonPrimitive(1),
+            "style" to JsonPrimitive("NORMAL"), "durationMs" to JsonPrimitive(stored.durationMs),
+            "sha256" to JsonPrimitive(stored.digest.toHex()), "sizeBytes" to JsonPrimitive(stored.size),
+            "sampleRate" to JsonPrimitive(48_000), "peakDbfs" to JsonPrimitive(stored.peakDbfs),
+            "clipped" to JsonPrimitive(false), "uploadedAt" to JsonPrimitive(stored.uploadedAt.toString()),
+        )), published[1].third)
+        assertEquals(JsonObject(mapOf(
+            "contributionId" to JsonPrimitive(contribution.value), "version" to JsonPrimitive(4),
+            "submittedAt" to JsonPrimitive(submitted.updatedAt.toString()),
+        )), published.last().third)
         assertTrue(submitted.takes.all { original.original(it.digest) != null })
         assertEquals(listOf("CREATED", "TAKE_UPLOADED", "TAKE_UPLOADED", "TAKE_UPLOADED", "SUBMITTED"), repository.events)
     }
@@ -103,7 +142,7 @@ class RecordingUseCasesTest {
     @Test
     fun storesEachTakeWithTheStyleFixedForItsNumber() {
         create(actor, contribution, draft())
-        val upload = UploadTake(repository, FileSystemAudioStore(root), transactions, Clock.systemUTC())
+        val upload = UploadTake(repository, FileSystemAudioStore(root), transactions, Clock.systemUTC(), outbox)
         fun take(index: Int, bytes: ByteArray, style: String?) =
             upload(actor, contribution, number(index), digest(bytes), bytes.inputStream(), style)
 
@@ -130,6 +169,8 @@ class RecordingUseCasesTest {
         override fun find(owner: UserId, id: ContributionId, lock: Boolean) =
             rows[id]?.takeIf { it.owner == owner }?.record
 
+        override fun findAny(id: ContributionId, lock: Boolean) = rows[id]?.record
+
         override fun idExists(id: ContributionId) = id in rows
 
         override fun findExpression(owner: UserId, normalized: String, variant: String) =
@@ -137,12 +178,12 @@ class RecordingUseCasesTest {
                 it.owner == owner && it.normalized == normalized && it.record.draft.fields.variantCode == variant
             }?.record?.id
 
-        override fun insert(owner: UserId, id: ContributionId, draft: Draft, normalized: String): Boolean {
+        override fun insert(owner: UserId, id: ContributionId, draft: Draft, normalized: String, contributorName: String?): Boolean {
             if (idExists(id) || findExpression(owner, normalized, requireNotNull(draft.fields.variantCode)) != null) {
                 return false
             }
             rows[id] = Row(owner, normalized, Contribution(id, rows.size + 1L, draft,
-                ContributionStatus.RECEIVING, 0, emptyList()))
+                ContributionStatus.RECEIVING, 0, emptyList(), Instant.EPOCH, Instant.EPOCH, contributorName))
             return true
         }
 

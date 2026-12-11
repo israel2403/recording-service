@@ -1,6 +1,8 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.adapters
 
 import java.time.Instant
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,6 +33,29 @@ class JdbcRecordingRepositoryIT {
     @Autowired lateinit var repo: JdbcRecordingRepository
     @Autowired lateinit var transactions: Transactions
     @Autowired lateinit var jdbc: JdbcClient
+
+    @Autowired lateinit var outbox: JdbcOutbox
+
+    @Test
+    fun outboxAppendCommitsAndRollsBackWithItsTransaction() {
+        val id = id()
+        val payload = buildJsonObject { put("contributionId", id.value) }
+        val after = outbox.after(0, 500).lastOrNull()?.seq ?: 0
+        assertFailsWith<IllegalStateException> {
+            transactions.run {
+                outbox.append("ContributionDeleted", id, payload)
+                error("Synthetic transaction failure")
+            }
+        }
+        assertTrue(outbox.after(after, 500).isEmpty())
+        transactions.run { outbox.append("ContributionDeleted", id, payload) }
+        val written = outbox.after(after, 1).single()
+        assertEquals(payload, written.data)
+        assertEquals("ContributionDeleted", written.type)
+        assertTrue(written.seq > after)
+        assertEquals(1, written.version)
+        assertTrue(outbox.after(written.seq, 500).isEmpty())
+    }
 
     @Test
     fun usesSchemaConstraintsAndKeepsEventsAfterDeletingADraft() {

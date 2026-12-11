@@ -16,6 +16,8 @@ import mx.edu.orizaba.nahuatlcorpus.recording.ports.AudioStore
 import mx.edu.orizaba.nahuatlcorpus.recording.ports.ContributionRepository
 import mx.edu.orizaba.nahuatlcorpus.recording.ports.StagedAudio
 import mx.edu.orizaba.nahuatlcorpus.recording.ports.Transactions
+import mx.edu.orizaba.nahuatlcorpus.recording.ports.Outbox
+import mx.edu.orizaba.nahuatlcorpus.recording.domain.Reader
 import mx.edu.orizaba.nahuatlcorpus.shared.audio.WavParser
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionId
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionStatus
@@ -36,6 +38,7 @@ class UploadTake(
     private val storage: AudioStore,
     private val transactions: Transactions,
     private val clock: Clock,
+    private val outbox: Outbox,
     private val maxDurationMs: Int = MAX_TAKE_MS,
 ) {
     init {
@@ -83,6 +86,7 @@ class UploadTake(
                 audio.publish()
                 repository.storeTake(id, take)
                 repository.event(id, owner, "TAKE_UPLOADED", number.value)
+                outbox.stored(id, take)
                 Outcome.Success(take)
             }
         }
@@ -131,9 +135,9 @@ class GetTakeAudio(
     private val storage: AudioStore,
     private val transactions: Transactions,
 ) {
-    operator fun invoke(owner: UserId, id: ContributionId, number: TakeNumber): RecordingResult<AudioContent> =
+    operator fun invoke(reader: Reader, id: ContributionId, number: TakeNumber): RecordingResult<AudioContent> =
         transactions.run {
-            val current = repository.find(owner, id, lock = true) ?: return@run notFound()
+            val current = repository.findFor(reader, id) ?: return@run notFound()
             val take = current.takes.firstOrNull { it.number == number } ?: return@run notFound()
             val audio = storage.original(take.digest) ?: return@run notFound()
             Outcome.Success(audio)

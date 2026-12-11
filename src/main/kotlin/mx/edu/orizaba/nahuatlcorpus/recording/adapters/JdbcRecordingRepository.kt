@@ -31,34 +31,39 @@ class JdbcTransactions(private val transactions: TransactionTemplate) : Transact
 }
 
 class JdbcRecordingRepository(private val jdbc: JdbcClient) : ContributionRepository, CatalogRepository {
-    override fun find(owner: UserId, id: ContributionId, lock: Boolean): Contribution? {
+    override fun find(owner: UserId, id: ContributionId, lock: Boolean) = findRecord(id, owner, lock)
+
+    override fun findAny(id: ContributionId, lock: Boolean) = findRecord(id, null, lock)
+
+    private fun findRecord(id: ContributionId, owner: UserId?, lock: Boolean): Contribution? {
         val suffix = if (lock) " FOR UPDATE" else ""
-        val record = jdbc.sql("""
-            SELECT * FROM recording_service.contributions WHERE id = :id AND contributor_id = :owner
-        """.trimIndent() + suffix).param("id", id.uuid()).param("owner", owner.uuid())
-            .query { row, _ -> row.contribution(id) }.optional().orElse(null) ?: return null
+        val predicate = if (owner == null) "" else " AND contributor_id = :owner"
+        val query = jdbc.sql("SELECT * FROM recording_service.contributions WHERE id = :id" + predicate + suffix)
+            .param("id", id.uuid())
+        if (owner != null) query.param("owner", owner.uuid())
+        val record = query.query { row, _ -> row.contribution(id) }.optional().orElse(null) ?: return null
         return record.copy(takes = jdbc.sql("""
             SELECT * FROM recording_service.takes WHERE contribution_id = :id ORDER BY number
         """).param("id", id.uuid()).query { row, _ -> row.take() }.list())
     }
 
-    override fun insert(owner: UserId, id: ContributionId, draft: Draft, normalized: String): Boolean {
+    override fun insert(owner: UserId, id: ContributionId, draft: Draft, normalized: String, contributorName: String?): Boolean {
         val fields = draft.fields
         return jdbc.sql("""
             INSERT INTO recording_service.contributions (
               id, contributor_id, kind, nahuatl_text, nahuatl_normalized, translation_state,
               spanish_text, known_word, known_word_meaning, category_code, variant_code, notes,
-              recorded_at, device_info
+              recorded_at, device_info, contributor_name
             ) VALUES (
               :id, :owner, :kind, :text, :normalized, :translation,
-              :spanish, :word, :meaning, :category, :variant, :notes, :recorded, :device
+              :spanish, :word, :meaning, :category, :variant, :notes, :recorded, :device, :name
             ) ON CONFLICT DO NOTHING
         """).param("id", id.uuid()).param("owner", owner.uuid()).param("kind", fields.kind.name)
             .param("text", fields.nahuatlText).param("normalized", normalized)
             .param("translation", fields.translationState.name).param("spanish", fields.spanishText)
             .param("word", fields.knownWord).param("meaning", fields.knownWordMeaning)
             .param("category", fields.categoryCode).param("variant", fields.variantCode)
-            .param("notes", fields.notes).param("device", draft.deviceInfo)
+            .param("notes", fields.notes).param("device", draft.deviceInfo).param("name", contributorName)
             .param("recorded", draft.recordedAt?.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
             .update() == 1
     }
@@ -150,6 +155,9 @@ class JdbcRecordingRepository(private val jdbc: JdbcClient) : ContributionReposi
             getObject("recorded_at", OffsetDateTime::class.java)?.toInstant(), getString("device_info"),
         ),
         ContributionStatus.valueOf(getString("status")), getInt("version"), emptyList(),
+        getObject("created_at", OffsetDateTime::class.java).toInstant(),
+        getObject("updated_at", OffsetDateTime::class.java).toInstant(),
+        getString("contributor_name"),
     )
 
     private fun ResultSet.take() = Take(

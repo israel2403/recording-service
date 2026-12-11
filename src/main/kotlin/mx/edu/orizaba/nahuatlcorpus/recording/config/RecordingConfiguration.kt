@@ -1,6 +1,8 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.config
 
 import java.nio.file.Path
+import mx.edu.orizaba.nahuatlcorpus.recording.adapters.JdbcOutbox
+import mx.edu.orizaba.nahuatlcorpus.recording.ports.Outbox
 import java.time.Clock
 import mx.edu.orizaba.nahuatlcorpus.recording.adapters.FileSystemAudioStore
 import mx.edu.orizaba.nahuatlcorpus.recording.adapters.JdbcRecordingRepository
@@ -40,6 +42,9 @@ class RecordingConfiguration {
     fun recordingRepository(jdbc: JdbcClient) = JdbcRecordingRepository(jdbc)
 
     @Bean
+    fun outbox(jdbc: JdbcClient) = JdbcOutbox(jdbc)
+
+    @Bean
     fun transactions(manager: PlatformTransactionManager): Transactions = JdbcTransactions(TransactionTemplate(manager))
 
     @Bean
@@ -47,24 +52,24 @@ class RecordingConfiguration {
         FileSystemAudioStore(Path.of(properties.storageRoot), properties.maxTakeBytes)
 
     @Bean
-    fun createContribution(repo: ContributionRepository, catalog: CatalogRepository, tx: Transactions) =
-        CreateContribution(repo, catalog, tx)
+    fun createContribution(repo: ContributionRepository, catalog: CatalogRepository, tx: Transactions, outbox: Outbox) =
+        CreateContribution(repo, catalog, tx, outbox)
 
     @Bean
     fun getContribution(repo: ContributionRepository, tx: Transactions) = GetContribution(repo, tx)
 
     @Bean
-    fun submitContribution(repo: ContributionRepository, tx: Transactions) = SubmitContribution(repo, tx)
+    fun submitContribution(repo: ContributionRepository, tx: Transactions, outbox: Outbox) = SubmitContribution(repo, tx, outbox)
 
     @Bean
-    fun deleteContribution(repo: ContributionRepository, tx: Transactions) = DeleteContribution(repo, tx)
+    fun deleteContribution(repo: ContributionRepository, tx: Transactions, outbox: Outbox) = DeleteContribution(repo, tx, outbox)
 
     @Bean
     fun listCatalog(repo: CatalogRepository) = ListCatalog(repo)
 
     @Bean
-    fun uploadTake(repo: ContributionRepository, audio: AudioStore, tx: Transactions, properties: RecordingProperties) =
-        UploadTake(repo, audio, tx, Clock.systemUTC(), properties.maxDurationMs)
+    fun uploadTake(repo: ContributionRepository, audio: AudioStore, tx: Transactions, properties: RecordingProperties, outbox: Outbox) =
+        UploadTake(repo, audio, tx, Clock.systemUTC(), outbox, properties.maxDurationMs)
 
     @Bean
     fun getTakeAudio(repo: ContributionRepository, audio: AudioStore, tx: Transactions) = GetTakeAudio(repo, audio, tx)

@@ -13,6 +13,8 @@ import mx.edu.orizaba.nahuatlcorpus.recording.domain.failure
 import mx.edu.orizaba.nahuatlcorpus.recording.ports.CatalogRepository
 import mx.edu.orizaba.nahuatlcorpus.recording.ports.ContributionRepository
 import mx.edu.orizaba.nahuatlcorpus.recording.ports.Transactions
+import mx.edu.orizaba.nahuatlcorpus.recording.ports.Outbox
+import mx.edu.orizaba.nahuatlcorpus.recording.domain.Reader
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionDraftValidator
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionId
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionStatus
@@ -27,8 +29,9 @@ class CreateContribution(
     private val repository: ContributionRepository,
     private val catalog: CatalogRepository,
     private val transactions: Transactions,
+    private val outbox: Outbox,
 ) {
-    operator fun invoke(owner: UserId, id: ContributionId, draft: Draft): RecordingResult<Contribution> =
+    operator fun invoke(owner: UserId, id: ContributionId, draft: Draft, name: String? = null): RecordingResult<Contribution> =
         transactions.run {
             existing(owner, id, draft)?.let { return@run it }
             val fields = draft.fields
@@ -48,7 +51,7 @@ class CreateContribution(
             }
             if (catalogProblems.isNotEmpty()) return@run Outcome.Failure(catalogProblems)
             val normalized = NahuatlNormalizer.normalize(fields.nahuatlText)
-            if (!repository.insert(owner, id, draft, normalized)) {
+            if (!repository.insert(owner, id, draft, normalized, displayName(name))) {
                 return@run existing(owner, id, draft) ?: failure(
                     ErrorCode.DUPLICATE_EXPRESSION,
                     ErrorSource(pointer = "/data/attributes/nahuatlText"),
@@ -60,8 +63,15 @@ class CreateContribution(
                 )
             }
             repository.event(id, owner, "CREATED")
-            Outcome.Success(requireNotNull(repository.find(owner, id)))
+            val created = requireNotNull(repository.find(owner, id))
+            outbox.announce(owner, created)
+            Outcome.Success(created)
         }
+
+    private fun displayName(name: String?): String? {
+        val trimmed = name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return trimmed.substring(0, trimmed.offsetByCodePoints(0, minOf(200, trimmed.codePointCount(0, trimmed.length))))
+    }
 
     private fun existing(owner: UserId, id: ContributionId, draft: Draft): Outcome.Failure<List<Problem>>? {
         val row = repository.find(owner, id)
@@ -81,12 +91,16 @@ class CreateContribution(
 }
 
 class GetContribution(private val repository: ContributionRepository, private val transactions: Transactions) {
-    operator fun invoke(owner: UserId, id: ContributionId): RecordingResult<Contribution> = transactions.run {
-        repository.find(owner, id, lock = true)?.let { Outcome.Success(it) } ?: notFound()
+    operator fun invoke(reader: Reader, id: ContributionId): RecordingResult<Contribution> = transactions.run {
+        repository.findFor(reader, id)?.let { Outcome.Success(it) } ?: notFound()
     }
 }
 
-class SubmitContribution(private val repository: ContributionRepository, private val transactions: Transactions) {
+class SubmitContribution(
+    private val repository: ContributionRepository,
+    private val transactions: Transactions,
+    private val outbox: Outbox,
+) {
     operator fun invoke(owner: UserId, id: ContributionId, version: Int): RecordingResult<Contribution> =
         transactions.run {
             val current = repository.find(owner, id, lock = true) ?: return@run notFound()
@@ -104,22 +118,34 @@ class SubmitContribution(private val repository: ContributionRepository, private
             }
             repository.submit(id)
             repository.event(id, owner, "SUBMITTED")
-            Outcome.Success(requireNotNull(repository.find(owner, id)))
+            val submitted = requireNotNull(repository.find(owner, id))
+            outbox.submitted(submitted)
+            Outcome.Success(submitted)
         }
 }
 
-class DeleteContribution(private val repository: ContributionRepository, private val transactions: Transactions) {
+class DeleteContribution(
+    private val repository: ContributionRepository,
+    private val transactions: Transactions,
+    private val outbox: Outbox,
+) {
     operator fun invoke(owner: UserId, id: ContributionId): RecordingResult<Unit> = transactions.run {
         val current = repository.find(owner, id, lock = true) ?: return@run notFound()
         if (current.status != ContributionStatus.RECEIVING) return@run invalidTransition(current.status)
         repository.delete(id)
         repository.event(id, owner, "DELETED")
+        outbox.deleted(id)
         Outcome.Success(Unit)
     }
 }
 
 class ListCatalog(private val catalog: CatalogRepository) {
     operator fun invoke(kind: Catalog) = catalog.list(kind)
+}
+
+internal fun ContributionRepository.findFor(reader: Reader, id: ContributionId) = when (reader) {
+    is Reader.Owner -> find(reader.id, id, lock = true)
+    Reader.Specialist -> findAny(id, lock = true)
 }
 
 internal fun notFound() = failure(ErrorCode.RESOURCE_NOT_FOUND)

@@ -13,7 +13,8 @@ import mx.edu.orizaba.nahuatlcorpus.shared.domain.UserId
 
 interface ContributionRepository {
     fun find(owner: UserId, id: ContributionId, lock: Boolean = false): Contribution?
-    fun insert(owner: UserId, id: ContributionId, draft: Draft, normalized: String): Boolean
+    fun findAny(id: ContributionId, lock: Boolean = false): Contribution?
+    fun insert(owner: UserId, id: ContributionId, draft: Draft, normalized: String, contributorName: String? = null): Boolean
     fun idExists(id: ContributionId): Boolean
     fun findExpression(owner: UserId, normalized: String, variant: String): ContributionId?
     fun storeTake(id: ContributionId, take: Take)

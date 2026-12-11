@@ -1,5 +1,7 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.api
 
+import mx.edu.orizaba.nahuatlcorpus.recording.config.recordingRoles
+import mx.edu.orizaba.nahuatlcorpus.recording.domain.Reader
 import jakarta.servlet.http.HttpServletRequest
 import java.time.Instant
 import java.time.format.DateTimeParseException
@@ -174,3 +176,6 @@ internal fun String.takeNumber(): TakeNumber = toIntOrNull()?.let { TakeNumber.o
 
 private fun JsonElement?.string(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 private fun invalid(pointer: String): Nothing = reject(ErrorCode.INVALID_DOCUMENT, ErrorSource(pointer = pointer))
+
+internal fun Jwt.reader(): Reader =
+    if ("SPECIALIST" in recordingRoles()) Reader.Specialist else Reader.Owner(owner())

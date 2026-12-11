@@ -25,3 +25,6 @@ management:
         enabled: true
 server:
   port: 8080
+recording:
+  feed:
+    token: ${RECORDING_FEED_TOKEN:}

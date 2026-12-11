@@ -60,9 +60,9 @@ internal class RecordingTestEnvironment : AutoCloseable {
     }
 
     fun token(owner: UserId, role: String = "CONTRIBUTOR", issuer: String = "nahuatl-corpus",
-              audience: String = "nahuatl-corpus", expires: Instant = Instant.now().plusSeconds(300)): String {
+              audience: String = "nahuatl-corpus", expires: Instant = Instant.now().plusSeconds(300), name: String? = null): String {
         val claims = JWTClaimsSet.Builder().subject(owner.value).issuer(issuer)
-            .audience(audience).expirationTime(Date.from(expires)).claim("roles", listOf(role)).build()
+            .audience(audience).expirationTime(Date.from(expires)).claim("roles", listOf(role)).apply { if (name != null) claim("name", name) }.build()
         val jwt = SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES384).keyID(signing.keyID).build(), claims)
         jwt.sign(ECDSASigner(signing))
         return jwt.serialize()
