@@ -28,3 +28,9 @@ server:
 recording:
   feed:
     token: ${RECORDING_FEED_TOKEN:}
+  kafka:
+    enabled: ${RECORDING_KAFKA_ENABLED:false}
+    bootstrap: ${RECORDING_KAFKA_BOOTSTRAP:}
+    username: ${RECORDING_KAFKA_USERNAME:}
+    password: ${RECORDING_KAFKA_PASSWORD:}
+    ca-path: ${RECORDING_KAFKA_CA_PATH:}
