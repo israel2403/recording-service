@@ -40,7 +40,6 @@ class S3AudioStore(
         }
         val request = PutObjectRequest.builder().bucket(bucket).key(audioKey(digest))
             .contentType("audio/wav").metadata(mapOf("sha256" to digest.toHex()))
-            .checksumAlgorithm(ChecksumAlgorithm.SHA256)
             .checksumSHA256(digest.toBase64())
             .ifNoneMatch("*").build()
         try {
