@@ -1,6 +1,7 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.integration
 
 import java.time.Instant
+import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -23,7 +24,10 @@ import mx.edu.orizaba.nahuatlcorpus.recording.wav
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.MAX_TAKE_BYTES
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
 import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Import
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -31,6 +35,7 @@ import org.springframework.test.context.DynamicPropertySource
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["recording.feed.token=fixture-service-token"])
 @Import(RecordingServiceApplicationIT.Containers::class)
+@ExtendWith(OutputCaptureExtension::class)
 class RecordingApiIT {
     @LocalServerPort
     private var port: Int = 0
@@ -38,6 +43,38 @@ class RecordingApiIT {
     private val client get() = RecordingHttp(port)
     private val user = owner()
     private val token get() = environment.token(user)
+
+    @Test
+    fun uploadLogsCarryTheRequestIdWithoutAudioOrCredentials(output: CapturedOutput) {
+        val id = id()
+        val email = "upload-testing@example.invalid"
+        val access = environment.token(user, name = email)
+        assertEquals(201, client.create(access, id).statusCode())
+        val requestId = "abc12345-${UUID.randomUUID()}"
+        val bytes = wav()
+        val start = output.out.length
+        val upload = client.request("PUT", path(id, 1), access, bytes, "audio/wav",
+            headers = mapOf("Content-Digest" to digest(bytes).toContentDigest(), "X-Request-Id" to requestId))
+        assertEquals(200, upload.statusCode())
+        assertEquals(requestId, upload.headers().firstValue("X-Request-Id").orElseThrow())
+        val rejected = client.request("PUT", path(id, 2), access, "fixture-audio-content".encodeToByteArray(), "audio/wav")
+        assertTrue(rejected.statusCode() >= 400)
+        val rejectedId = rejected.headers().firstValue("X-Request-Id").orElseThrow()
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (rejectedId !in output.out && System.nanoTime() < deadline) Thread.sleep(10)
+        val logs = output.out.substring(start)
+        val records = logs.lineSequence().mapNotNull {
+            runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull()
+        }
+        assertTrue(records.any {
+            it["request"]?.jsonObject?.get("id")?.jsonPrimitive?.content == requestId &&
+                it["service"]?.jsonObject?.get("name")?.jsonPrimitive?.content == "recording-service"
+        })
+        for (value in listOf(access, "Authorization", email, "RIFF", "fixture-audio-content",
+            java.util.Base64.getEncoder().encodeToString(bytes))) {
+            assertFalse(logs.contains(value, ignoreCase = true))
+        }
+    }
 
     @Test
     fun catalogAuthenticatesAndSupportsConditionalRequests() {
