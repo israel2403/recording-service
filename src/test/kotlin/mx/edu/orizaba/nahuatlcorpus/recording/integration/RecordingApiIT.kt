@@ -1,6 +1,7 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.integration
 
 import java.time.Instant
+import java.util.Base64
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -51,28 +52,32 @@ class RecordingApiIT {
         val access = environment.token(user, name = email)
         assertEquals(201, client.create(access, id).statusCode())
         val requestId = "abc12345-${UUID.randomUUID()}"
-        val bytes = wav()
-        val start = output.out.length
+        val audioMarker = "synthetic-pcm-leak-check"
+        val bytes = wav().also { audioMarker.encodeToByteArray().copyInto(it, destinationOffset = 44) }
+        val stdoutStart = output.out.length
+        val stderrStart = output.err.length
         val upload = client.request("PUT", path(id, 1), access, bytes, "audio/wav",
             headers = mapOf("Content-Digest" to digest(bytes).toContentDigest(), "X-Request-Id" to requestId))
         assertEquals(200, upload.statusCode())
         assertEquals(requestId, upload.headers().firstValue("X-Request-Id").orElseThrow())
-        val rejected = client.request("PUT", path(id, 2), access, "fixture-audio-content".encodeToByteArray(), "audio/wav")
-        assertTrue(rejected.statusCode() >= 400)
-        val rejectedId = rejected.headers().firstValue("X-Request-Id").orElseThrow()
+
+        val completion = "HTTP request completed with status 200"
+        fun hasCompletionRecord(): Boolean = output.out.substring(stdoutStart).lineSequence()
+            .filter { it.startsWith("{") && requestId in it && completion in it }
+            .map { Json.parseToJsonElement(it).jsonObject }
+            .any {
+                it["request"]?.jsonObject?.get("id")?.jsonPrimitive?.content == requestId &&
+                    it["service"]?.jsonObject?.get("name")?.jsonPrimitive?.content == "recording-service" &&
+                    it["message"]?.jsonPrimitive?.content == completion
+            }
         val deadline = System.nanoTime() + 2_000_000_000L
-        while (rejectedId !in output.out && System.nanoTime() < deadline) Thread.sleep(10)
-        val logs = output.out.substring(start)
-        val records = logs.lineSequence().mapNotNull {
-            runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull()
-        }
-        assertTrue(records.any {
-            it["request"]?.jsonObject?.get("id")?.jsonPrimitive?.content == requestId &&
-                it["service"]?.jsonObject?.get("name")?.jsonPrimitive?.content == "recording-service"
-        })
-        for (value in listOf(access, "Authorization", email, "RIFF", "fixture-audio-content",
-            java.util.Base64.getEncoder().encodeToString(bytes))) {
-            assertFalse(logs.contains(value, ignoreCase = true))
+        while (!hasCompletionRecord() && System.nanoTime() < deadline) Thread.sleep(10)
+        assertTrue(hasCompletionRecord(), "Expected a correlated JSON upload completion record")
+
+        val logs = output.out.substring(stdoutStart) + output.err.substring(stderrStart)
+        for (value in listOf(access, "Bearer $access", "Authorization", email, "RIFF", audioMarker,
+            Base64.getEncoder().encodeToString(bytes))) {
+            assertFalse(logs.contains(value, ignoreCase = true), "Captured upload logs exposed fixture data")
         }
     }
 
