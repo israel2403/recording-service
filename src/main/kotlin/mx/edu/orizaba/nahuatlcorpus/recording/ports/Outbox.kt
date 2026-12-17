@@ -1,5 +1,6 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.ports
 
+import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionId
@@ -21,3 +22,15 @@ data class FeedEvent(
     val occurredAt: String,
     val data: JsonObject,
 )
+
+data class PendingEvent(val aggregateId: UUID, val event: FeedEvent)
+
+interface RelayOutbox {
+    fun tryAcquireRelay(): Boolean
+    fun unpublished(limit: Int): List<PendingEvent>
+    fun markPublished(sequences: List<Long>)
+}
+
+fun interface EventPublisher {
+    fun publish(event: PendingEvent)
+}
