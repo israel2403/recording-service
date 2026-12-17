@@ -4,7 +4,6 @@ import jakarta.servlet.DispatcherType
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
-import java.util.UUID
 import java.security.MessageDigest
 import mx.edu.orizaba.nahuatlcorpus.recording.api.ApiErrors
 import mx.edu.orizaba.nahuatlcorpus.recording.domain.Problem
@@ -16,7 +15,6 @@ import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.getOrNull
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
 import org.springframework.http.HttpMethod
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
@@ -35,7 +33,6 @@ import org.springframework.security.web.AuthenticationEntryPoint
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.access.intercept.AuthorizationFilter
 import org.springframework.security.web.access.AccessDeniedHandler
-import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
 
 @Configuration(proxyBeanMethods = false)
@@ -137,15 +134,3 @@ class SecurityConfiguration {
 
 internal fun Jwt.recordingRoles(): List<String> =
     (claims["roles"] as? List<*>).orEmpty().filterIsInstance<String>().filter { it == "CONTRIBUTOR" || it == "SPECIALIST" }
-
-@Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
-class RequestIdFilter : OncePerRequestFilter() {
-    private val idPattern = Regex("[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-
-    override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
-        val correlation = request.getHeader("X-Request-Id")?.takeIf(idPattern::matches) ?: UUID.randomUUID().toString()
-        response.setHeader("X-Request-Id", correlation)
-        chain.doFilter(request, response)
-    }
-}

@@ -43,3 +43,16 @@ recording:
       access-key: ${RECORDING_AUDIO_S3_ACCESS_KEY:}
       secret-key: ${RECORDING_AUDIO_S3_SECRET_KEY:}
       path-style: ${RECORDING_AUDIO_S3_PATH_STYLE:true}
+
+
+logging:
+  exception-conversion-word: "%nopex"
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
+    ecs:
+      service:
+        name: ${spring.application.name}
+        environment: ${LOG_ENVIRONMENT:local}
+    json:
+      exclude: error.stack_trace,error.message
