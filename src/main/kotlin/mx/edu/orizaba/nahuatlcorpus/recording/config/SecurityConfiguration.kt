@@ -97,6 +97,7 @@ class SecurityConfiguration {
             .authorizeHttpRequests { rules ->
                 rules.dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                     .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/actuator/prometheus").permitAll()
                     .requestMatchers(HttpMethod.GET, "/api/v1/catalog/**", "/api/v1/contributions/{id}",
                         "/api/v1/contributions/{id}/takes/{n}/audio").hasAnyRole("CONTRIBUTOR", "SPECIALIST")
                     .requestMatchers("/api/v1/**").hasRole("CONTRIBUTOR")
