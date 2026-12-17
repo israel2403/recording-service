@@ -47,8 +47,11 @@ internal fun runAudioMigration(direction: String): Int {
                 val migration = context.getBean(AudioMigration::class.java)
                 if (direction == "to-s3") migration.upload(counts) else migration.restore(counts)
             }
-    } catch (_: Exception) {
+    } catch (error: Exception) {
         errors++
+        // Class names only: messages can carry connection details.
+        val chain = generateSequence<Throwable>(error) { it.cause }.take(5).joinToString(" <- ") { it.javaClass.name }
+        System.err.println("audio migration failed: $chain")
     }
     val copyCount = if (direction == "to-filesystem") "restored" else "uploaded"
     val missingCount = if (direction == "to-filesystem") "missing_in_s3" else "missing_in_bucket"
