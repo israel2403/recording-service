@@ -20,6 +20,7 @@ import mx.edu.orizaba.nahuatlcorpus.recording.ports.ContributionRepository
 import mx.edu.orizaba.nahuatlcorpus.recording.ports.Transactions
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.MAX_TAKE_BYTES
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.MAX_TAKE_MS
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -48,6 +49,7 @@ class RecordingConfiguration {
     fun transactions(manager: PlatformTransactionManager): Transactions = JdbcTransactions(TransactionTemplate(manager))
 
     @Bean
+    @ConditionalOnProperty(prefix = "recording.audio", name = ["backend"], havingValue = "filesystem", matchIfMissing = true)
     fun audioStore(properties: RecordingProperties): AudioStore =
         FileSystemAudioStore(Path.of(properties.storageRoot), properties.maxTakeBytes)
 

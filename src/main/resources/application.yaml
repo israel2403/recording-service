@@ -34,3 +34,12 @@ recording:
     username: ${RECORDING_KAFKA_USERNAME:}
     password: ${RECORDING_KAFKA_PASSWORD:}
     ca-path: ${RECORDING_KAFKA_CA_PATH:}
+  audio:
+    backend: ${RECORDING_AUDIO_BACKEND:filesystem}
+    s3:
+      endpoint: ${RECORDING_AUDIO_S3_ENDPOINT:http://storage-filer.storage.svc:8333}
+      region: ${RECORDING_AUDIO_S3_REGION:us-east-1}
+      bucket: ${RECORDING_AUDIO_S3_BUCKET:recordings}
+      access-key: ${RECORDING_AUDIO_S3_ACCESS_KEY:}
+      secret-key: ${RECORDING_AUDIO_S3_SECRET_KEY:}
+      path-style: ${RECORDING_AUDIO_S3_PATH_STYLE:true}
