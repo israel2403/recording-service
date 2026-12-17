@@ -37,7 +37,8 @@ import org.springframework.test.context.DynamicPropertySource
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["recording.feed.token=fixture-service-token"])
 @Import(RecordingServiceApplicationIT.Containers::class)
 @ExtendWith(OutputCaptureExtension::class)
-class RecordingApiIT {
+abstract class RecordingApiContract {
+    internal abstract val environment: RecordingTestEnvironment
     @LocalServerPort
     private var port: Int = 0
 
@@ -316,14 +317,43 @@ class RecordingApiIT {
         assertEquals(JsonPrimitive(last), page("?after=$last")["lastSeq"])
     }
 
+}
+
+class RecordingApiIT : RecordingApiContract() {
+    internal override val environment get() = fixture
+
     companion object {
-        private val environment = RecordingTestEnvironment()
+        private val fixture = RecordingTestEnvironment()
+
         @DynamicPropertySource
         @JvmStatic
-        fun properties(registry: DynamicPropertyRegistry) = environment.configure(registry)
+        fun properties(registry: DynamicPropertyRegistry) = fixture.configure(registry)
 
         @AfterAll
         @JvmStatic
-        fun cleanup() = environment.close()
+        fun cleanup() = fixture.close()
+    }
+}
+
+class S3RecordingApiIT : RecordingApiContract() {
+    internal override val environment get() = fixture
+
+    companion object {
+        private val fixture = RecordingTestEnvironment()
+        private val storage = SeaweedAudioFixture()
+
+        @DynamicPropertySource
+        @JvmStatic
+        fun properties(registry: DynamicPropertyRegistry) {
+            storage.start()
+            storage.configure(registry)
+            fixture.configure(registry)
+        }
+
+        @AfterAll
+        @JvmStatic
+        fun cleanup() {
+            storage.use { fixture.close() }
+        }
     }
 }
