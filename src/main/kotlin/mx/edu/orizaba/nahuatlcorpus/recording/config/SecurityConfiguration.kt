@@ -1,10 +1,7 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.config
 
 import jakarta.servlet.DispatcherType
-import jakarta.servlet.FilterChain
-import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
-import java.security.MessageDigest
 import mx.edu.orizaba.nahuatlcorpus.recording.api.ApiErrors
 import mx.edu.orizaba.nahuatlcorpus.recording.domain.Problem
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.UserId
@@ -15,7 +12,6 @@ import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.getOrNull
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.core.annotation.Order
 import org.springframework.http.HttpMethod
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
@@ -31,9 +27,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter
 import org.springframework.security.web.AuthenticationEntryPoint
 import org.springframework.security.web.SecurityFilterChain
-import org.springframework.security.web.access.intercept.AuthorizationFilter
 import org.springframework.security.web.access.AccessDeniedHandler
-import org.springframework.web.filter.OncePerRequestFilter
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
@@ -56,38 +50,6 @@ class SecurityConfiguration {
     }
 
     @Bean
-    @Order(1)
-    fun feedChain(http: HttpSecurity, @Value("\${recording.feed.token:}") token: String): SecurityFilterChain {
-        val expected = token.takeIf { it.isNotBlank() }?.let(::digest)
-        val bearer = Regex("Bearer ([A-Za-z0-9._~+/=-]+)", RegexOption.IGNORE_CASE)
-        val authenticate = object : OncePerRequestFilter() {
-            override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
-                val headers = request.getHeaders("Authorization")
-                val header = if (headers.hasMoreElements()) headers.nextElement() else null
-                val supplied = header?.let { bearer.matchEntire(it)?.groupValues?.get(1) }
-                if (expected == null || supplied == null || headers.hasMoreElements() ||
-                    !MessageDigest.isEqual(expected, digest(supplied))
-                ) {
-                    response.unauthorized()
-                    return
-                }
-                chain.doFilter(request, response)
-            }
-        }
-        return http.securityMatcher("/internal/**")
-            .csrf { it.disable() }
-            .requestCache { it.disable() }
-            .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
-            .addFilterBefore(authenticate, AuthorizationFilter::class.java)
-            .authorizeHttpRequests {
-                it.requestMatchers(HttpMethod.GET, "/internal/v1/events").permitAll().anyRequest().denyAll()
-            }
-            .exceptionHandling { it.authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden) }
-            .build()
-    }
-
-    @Bean
-    @Order(2)
     fun recordingChain(http: HttpSecurity): SecurityFilterChain {
         val converter = JwtAuthenticationConverter()
         converter.setJwtGrantedAuthoritiesConverter { jwt ->
@@ -121,8 +83,6 @@ class SecurityConfiguration {
         setHeader("WWW-Authenticate", "Bearer")
         problem(ErrorCode.AUTHENTICATION_REQUIRED, ErrorSource(header = "Authorization"))
     }
-
-    private fun digest(token: String) = MessageDigest.getInstance("SHA-256").digest(token.toByteArray())
 
     private fun HttpServletResponse.problem(code: ErrorCode, source: ErrorSource? = null) {
         status = code.httpStatus

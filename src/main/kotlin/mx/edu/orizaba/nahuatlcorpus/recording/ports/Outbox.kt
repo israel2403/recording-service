@@ -9,12 +9,8 @@ fun interface Outbox {
     fun append(type: String, aggregateId: ContributionId, payload: JsonObject)
 }
 
-interface EventFeed {
-    fun after(seq: Long, limit: Int): List<FeedEvent>
-}
-
 @Serializable
-data class FeedEvent(
+data class OutboxEvent(
     val seq: Long,
     val eventId: String,
     val type: String,
@@ -23,7 +19,7 @@ data class FeedEvent(
     val data: JsonObject,
 )
 
-data class PendingEvent(val aggregateId: UUID, val event: FeedEvent)
+data class PendingEvent(val aggregateId: UUID, val event: OutboxEvent)
 
 interface RelayOutbox {
     fun tryAcquireRelay(): Boolean

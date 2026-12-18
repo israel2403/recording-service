@@ -23,7 +23,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = [
-    "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:1/jwks", "recording.feed.token=",
+    "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:1/jwks",
 ])
 @Import(RecordingServiceApplicationIT.Containers::class)
 class RecordingServiceApplicationIT {

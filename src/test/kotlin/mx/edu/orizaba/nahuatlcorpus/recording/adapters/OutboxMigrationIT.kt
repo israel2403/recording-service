@@ -49,7 +49,7 @@ class OutboxMigrationIT {
             seed(submitted, 2, "SUBMITTED", 3)
             seed(receiving, 1, "RECEIVING", 2)
             migration().load().migrate()
-            val events = JdbcOutbox(jdbc).after(0, 500)
+            val events = JdbcOutbox(jdbc).unpublished(500).map { it.event }
             assertEquals((1L..8L).toList(), events.map { it.seq })
             assertEquals(8, events.map { UUID.fromString(it.eventId) }.toSet().size)
             assertTrue(events.all { it.version == 1 })
