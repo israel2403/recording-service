@@ -10,13 +10,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import mx.edu.orizaba.nahuatlcorpus.recording.RecordingServiceApplicationIT
 import mx.edu.orizaba.nahuatlcorpus.recording.digest
 import mx.edu.orizaba.nahuatlcorpus.recording.id
@@ -26,6 +24,8 @@ import mx.edu.orizaba.nahuatlcorpus.shared.domain.MAX_TAKE_BYTES
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.beans.factory.annotation.Autowired
+import mx.edu.orizaba.nahuatlcorpus.recording.adapters.JdbcOutbox
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
@@ -34,13 +34,15 @@ import org.springframework.context.annotation.Import
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["recording.feed.token=fixture-service-token"])
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(RecordingServiceApplicationIT.Containers::class)
 @ExtendWith(OutputCaptureExtension::class)
 abstract class RecordingApiContract {
     internal abstract val environment: RecordingTestEnvironment
     @LocalServerPort
     private var port: Int = 0
+
+    @Autowired lateinit var outbox: JdbcOutbox
 
     private val client get() = RecordingHttp(port)
     private val user = owner()
@@ -278,43 +280,20 @@ abstract class RecordingApiContract {
     }
 
     @Test
-    fun feedAuthenticatesValidatesAndPagesEvents() {
+    fun retiredEndpointIsDeniedAndOutboxStillRecordsEvents() {
         val url = "/internal/v1/events"
-        val feedToken = "fixture-service-token"
-        fun page(query: String = "") = client.request("GET", url + query, feedToken, accept = "application/json").let {
-            assertEquals(200, it.statusCode())
-            assertEquals("application/json", it.headers().firstValue("Content-Type").orElse("").substringBefore(';'))
-            Json.parseToJsonElement(it.body().decodeToString()).jsonObject
-        }
         client.request("GET", url).assertError(ErrorCode.AUTHENTICATION_REQUIRED)
-        client.request("GET", url, token).assertError(ErrorCode.AUTHENTICATION_REQUIRED)
-        client.request("GET", url, "wrong").assertError(ErrorCode.AUTHENTICATION_REQUIRED)
-        client.request("GET", CATEGORIES, feedToken).assertError(ErrorCode.AUTHENTICATION_REQUIRED)
-        for ((query, parameter) in listOf("after=-1" to "after", "after=9223372036854775808" to "after",
-            "after=1&after=2" to "after", "limit=0" to "limit", "limit=501" to "limit", "limit=abc" to "limit")) {
-            val response = client.request("GET", "$url?$query", feedToken)
-            response.assertError(ErrorCode.INVALID_VALUE, 400)
-            assertEquals(parameter, response.document().errors?.single()?.source?.parameter)
-        }
-        val after = page("?limit=500").getValue("lastSeq").jsonPrimitive.long
+        client.request("GET", url, "fixture-service-token").assertError(ErrorCode.AUTHENTICATION_REQUIRED)
+        client.request("GET", url, token).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        client.request("GET", "/internal/v1/unknown", token).assertError(ErrorCode.INSUFFICIENT_ROLE)
         val id = id()
         val name = "Á".repeat(201)
         assertEquals(201, client.create(environment.token(user, name = "  $name  "), id).statusCode())
         assertEquals(204, client.request("DELETE", "$CONTRIBUTIONS/${id.value}", token).statusCode())
-
-        val first = page("?after=$after&limit=1")
-        val event = first.getValue("events").jsonArray.single().jsonObject
-        val cursor = first.getValue("lastSeq").jsonPrimitive.long
-        assertEquals(cursor, event.getValue("seq").jsonPrimitive.long)
-        assertTrue(cursor > after)
-        assertEquals(JsonPrimitive(1), event["version"])
-        assertEquals(JsonPrimitive("ContributionAnnounced"), event["type"])
-        assertEquals(JsonPrimitive(name.take(200)), event.getValue("data").jsonObject["contributorName"])
-        val second = page("?after=$cursor")
-        assertEquals(JsonPrimitive("ContributionDeleted"), second.getValue("events").jsonArray.single().jsonObject["type"])
-        val last = second.getValue("lastSeq").jsonPrimitive.long
-        assertEquals(emptyList(), page("?after=$last").getValue("events").jsonArray.toList())
-        assertEquals(JsonPrimitive(last), page("?after=$last")["lastSeq"])
+        val events = outbox.unpublished(500).filter { it.aggregateId.toString() == id.value }.map { it.event }
+        assertEquals(listOf("ContributionAnnounced", "ContributionDeleted"), events.map { it.type })
+        assertEquals(JsonPrimitive(name.take(200)), events.first().data["contributorName"])
+        assertTrue(events.all { it.version == 1 })
     }
 
 }

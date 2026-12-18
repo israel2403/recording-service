@@ -45,3 +45,5 @@ When phase 3 event producers and consumers are wired for correlation, the
 producer will carry the originating ID in the Kafka record header
 `request-id`. The consumer will validate it, set `request.id` while processing
 and clear it afterward. This phase changes HTTP correlation only.
+
+Recording events are consumed from Kafka via `recording.contributions`. The transactional outbox and relay retain sequence ordering and publication acknowledgments. The retired internal HTTP events endpoint is denied by the standard security policy.

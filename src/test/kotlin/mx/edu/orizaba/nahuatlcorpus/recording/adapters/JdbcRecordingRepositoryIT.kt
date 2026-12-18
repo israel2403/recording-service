@@ -40,21 +40,21 @@ class JdbcRecordingRepositoryIT {
     fun outboxAppendCommitsAndRollsBackWithItsTransaction() {
         val id = id()
         val payload = buildJsonObject { put("contributionId", id.value) }
-        val after = outbox.after(0, 500).lastOrNull()?.seq ?: 0
+        fun events() = outbox.unpublished(500).filter { it.aggregateId.toString() == id.value }.map { it.event }
         assertFailsWith<IllegalStateException> {
             transactions.run {
                 outbox.append("ContributionDeleted", id, payload)
                 error("Synthetic transaction failure")
             }
         }
-        assertTrue(outbox.after(after, 500).isEmpty())
+        assertTrue(events().isEmpty())
         transactions.run { outbox.append("ContributionDeleted", id, payload) }
-        val written = outbox.after(after, 1).single()
+        val written = events().single()
         assertEquals(payload, written.data)
         assertEquals("ContributionDeleted", written.type)
-        assertTrue(written.seq > after)
+        assertTrue(written.seq > 0)
         assertEquals(1, written.version)
-        assertTrue(outbox.after(written.seq, 500).isEmpty())
+        assertEquals(listOf(written), events())
     }
 
     @Test
