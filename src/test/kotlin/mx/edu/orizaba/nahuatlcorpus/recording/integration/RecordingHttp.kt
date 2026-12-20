@@ -59,6 +59,20 @@ internal class RecordingTestEnvironment : AutoCloseable {
         registry.add("recording.storage-root") { storage.toString() }
     }
 
+    /** What identity gives a freed phone: no roles, its own audience, and when the phone was freed. */
+    fun uploadGrant(owner: UserId, recordedBefore: Instant?, audience: List<String> = listOf("nahuatl-corpus-uploads"),
+                    roles: List<String>? = null): String {
+        val claims = JWTClaimsSet.Builder().subject(owner.value).issuer("nahuatl-corpus").audience(audience)
+            .expirationTime(Date.from(Instant.now().plusSeconds(300))).claim("device", UUID.randomUUID().toString())
+            .apply {
+                if (recordedBefore != null) claim("recorded_before", recordedBefore.epochSecond)
+                if (roles != null) claim("roles", roles)
+            }.build()
+        val jwt = SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES384).keyID(signing.keyID).build(), claims)
+        jwt.sign(ECDSASigner(signing))
+        return jwt.serialize()
+    }
+
     fun token(owner: UserId, role: String = "CONTRIBUTOR", issuer: String = "nahuatl-corpus",
               audience: String = "nahuatl-corpus", expires: Instant = Instant.now().plusSeconds(300), name: String? = null): String {
         val claims = JWTClaimsSet.Builder().subject(owner.value).issuer(issuer)
@@ -95,8 +109,8 @@ internal class RecordingHttp(private val port: Int) {
         }
     }
 
-    fun create(token: String, id: ContributionId, text: String = "Ātl"): HttpResponse<ByteArray> {
-        val draft = draft(text)
+    fun create(token: String, id: ContributionId, text: String = "Ātl", recordedAt: Instant? = null): HttpResponse<ByteArray> {
+        val draft = draft(text).let { if (recordedAt != null) it.copy(recordedAt = recordedAt) else it }
         val resource = draft.fields.toResource(id, draft.recordedAt?.toString(), draft.deviceInfo)
         return request("POST", CONTRIBUTIONS, token, JsonApiJson.encodeToString(
             JsonApiDocument(data = JsonApiJson.encodeToJsonElement(resource)),

@@ -85,6 +85,59 @@ abstract class RecordingApiContract {
     }
 
     @Test
+    fun aFreedPhoneSendsItsOlderRecordingsAndNothingElse() {
+        val freedAt = Instant.parse("2026-12-10T00:00:00Z")
+        val grant = environment.uploadGrant(user, freedAt)
+
+        // Started before the phone was freed with the ordinary token, finished with the grant.
+        val started = id()
+        assertEquals(201, client.create(token, started, recordedAt = freedAt.minusSeconds(3600)).statusCode())
+        assertEquals(200, client.request("GET", "$CONTRIBUTIONS/${started.value}?include=takes", grant).statusCode())
+        assertEquals(200, client.upload(grant, started, 1, wav()).statusCode())
+
+        val queued = id()
+        assertEquals(201, client.create(grant, queued, "Tletl", recordedAt = freedAt.minusSeconds(60)).statusCode())
+        listOf<Short>(1024, 4096, 8192).forEachIndexed { index, amplitude ->
+            assertEquals(200, client.upload(grant, queued, index + 1, wav(amplitude)).statusCode())
+        }
+        assertEquals(200, client.submit(grant, queued, client.request("GET", "$CONTRIBUTIONS/${queued.value}", grant)
+            .contributionVersion()).statusCode())
+
+        // Anything recorded after it was freed, or without a time, is not covered.
+        client.create(grant, id(), recordedAt = freedAt).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        client.create(grant, id(), recordedAt = freedAt.plusSeconds(60)).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        val later = id()
+        assertEquals(201, client.create(token, later, "Calli", recordedAt = freedAt.plusSeconds(3600)).statusCode())
+        client.upload(grant, later, 1, wav()).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        client.submit(grant, later, 1).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        client.request("GET", "$CONTRIBUTIONS/${later.value}", grant).assertError(ErrorCode.INSUFFICIENT_ROLE)
+
+        // Someone else's recording stays invisible.
+        val other = environment.uploadGrant(owner(), freedAt)
+        client.upload(other, queued, 1, wav()).assertError(ErrorCode.RESOURCE_NOT_FOUND)
+
+        // Nothing beyond sending: no deleting, no catalog, no listening to audio.
+        client.request("DELETE", "$CONTRIBUTIONS/${started.value}", grant).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        client.request("GET", CATEGORIES, grant).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        client.request("GET", path(queued, 1), grant).assertError(ErrorCode.INSUFFICIENT_ROLE)
+    }
+
+    @Test
+    fun aGrantCannotBeStretchedIntoAnOrdinaryToken() {
+        // Roles inside a grant are ignored, and a grant without its cut-off, or mixed with the
+        // ordinary audience, is not accepted at all.
+        val withRole = environment.uploadGrant(user, Instant.now(), roles = listOf("CONTRIBUTOR", "SPECIALIST"))
+        client.request("GET", CATEGORIES, withRole).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        client.create(withRole, id(), recordedAt = Instant.now().plusSeconds(60)).assertError(ErrorCode.INSUFFICIENT_ROLE)
+        for (invalid in listOf(
+            environment.uploadGrant(user, null),
+            environment.uploadGrant(user, Instant.now(), audience = listOf("nahuatl-corpus-uploads", "nahuatl-corpus")),
+        )) {
+            client.request("GET", CATEGORIES, invalid).assertError(ErrorCode.AUTHENTICATION_REQUIRED)
+        }
+    }
+
+    @Test
     fun catalogAuthenticatesAndSupportsConditionalRequests() {
         val anonymous = client.request("GET", CATEGORIES)
         anonymous.assertError(ErrorCode.AUTHENTICATION_REQUIRED)

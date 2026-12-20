@@ -3,6 +3,7 @@ package mx.edu.orizaba.nahuatlcorpus.recording.api
 import jakarta.servlet.http.HttpServletRequest
 import java.io.EOFException
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.Collections
 import kotlinx.serialization.json.encodeToJsonElement
 import mx.edu.orizaba.nahuatlcorpus.recording.application.CreateContribution
@@ -12,8 +13,11 @@ import mx.edu.orizaba.nahuatlcorpus.recording.application.GetTakeAudio
 import mx.edu.orizaba.nahuatlcorpus.recording.application.ListCatalog
 import mx.edu.orizaba.nahuatlcorpus.recording.application.SubmitContribution
 import mx.edu.orizaba.nahuatlcorpus.recording.application.UploadTake
+import mx.edu.orizaba.nahuatlcorpus.recording.config.uploadCutoff
 import mx.edu.orizaba.nahuatlcorpus.recording.domain.Catalog
 import mx.edu.orizaba.nahuatlcorpus.recording.domain.Problem
+import mx.edu.orizaba.nahuatlcorpus.recording.domain.Reader
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionId
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.Sha256
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorSource
@@ -67,7 +71,9 @@ class RecordingController(
     fun create(@AuthenticationPrincipal actor: Jwt, request: HttpServletRequest): ResponseEntity<String> {
         val data = request.resource()
         request.query()
-        val created = createContribution(actor.owner(), data.id(), data.createDraft(), actor.claims["name"] as? String).value()
+        val draft = data.createDraft()
+        actor.uploadCutoff()?.let { cutoff -> draft.recordedAt.requireBefore(cutoff) }
+        val created = createContribution(actor.owner(), data.id(), draft, actor.claims["name"] as? String).value()
         return json(201, created.document(), "/api/v1/contributions/${created.id.value}")
     }
 
@@ -81,7 +87,9 @@ class RecordingController(
         if (include != null && include != "takes") {
             reject(ErrorCode.INVALID_VALUE, ErrorSource(parameter = "include"))
         }
-        return json(200, getContribution(actor.reader(), id.uriId()).value().document(includeTakes = include != null))
+        val found = getContribution(actor.reader(), id.uriId()).value()
+        actor.uploadCutoff()?.let { cutoff -> found.draft.recordedAt.requireBefore(cutoff) }
+        return json(200, found.document(includeTakes = include != null))
     }
 
     @PatchMapping("/api/v1/contributions/{id}")
@@ -89,6 +97,7 @@ class RecordingController(
         @AuthenticationPrincipal actor: Jwt, @PathVariable("id") id: String, request: HttpServletRequest,
     ): ResponseEntity<String> {
         val target = id.uriId()
+        actor.requireGrantCovers(target)
         val version = request.resource().submitVersion(target)
         request.query()
         return json(200, submitContribution(actor.owner(), target, version).value().document())
@@ -120,6 +129,7 @@ class RecordingController(
             is Outcome.Failure -> reject(parsed.error, source)
         }
         val contribution = id.uriId()
+        actor.requireGrantCovers(contribution)
         val take = uploadTake(
             actor.owner(), contribution, number.takeNumber(), digest, request.inputStream, request.getParameter("style"),
         ).value()
@@ -185,5 +195,15 @@ class RecordingController(
             .header("Cache-Control", "no-store").header("Vary", "Accept")
         location?.let { response.header("Location", it) }
         return response.body(JsonApiJson.encodeToString(document))
+    }
+
+    /** An upload grant only reaches the person's recordings made before the phone was freed. */
+    private fun Jwt.requireGrantCovers(id: ContributionId) {
+        val cutoff = uploadCutoff() ?: return
+        getContribution(Reader.Owner(owner()), id).value().draft.recordedAt.requireBefore(cutoff)
+    }
+
+    private fun Instant?.requireBefore(cutoff: Instant) {
+        if (this == null || !isBefore(cutoff)) reject(ErrorCode.INSUFFICIENT_ROLE)
     }
 }

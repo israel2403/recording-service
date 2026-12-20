@@ -1,5 +1,6 @@
 package mx.edu.orizaba.nahuatlcorpus.recording.config
 
+import java.time.Instant
 import jakarta.servlet.DispatcherType
 import jakarta.servlet.http.HttpServletResponse
 import mx.edu.orizaba.nahuatlcorpus.recording.api.ApiErrors
@@ -40,8 +41,10 @@ class SecurityConfiguration {
         decoder.setJwtValidator(DelegatingOAuth2TokenValidator(
             JwtValidators.createDefaultWithIssuer("nahuatl-corpus"),
             OAuth2TokenValidator<Jwt> { jwt ->
-                if (jwt.expiresAt != null && jwt.audience.orEmpty().contains("nahuatl-corpus") &&
-                    jwt.subject?.let { UserId.parse(it).getOrNull() } != null
+                val audience = jwt.audience.orEmpty()
+                val accepted = if (jwt.isUploadGrant()) audience == listOf(UPLOAD_AUDIENCE) && jwt.uploadCutoff() != null
+                else audience.contains("nahuatl-corpus")
+                if (jwt.expiresAt != null && accepted && jwt.subject?.let { UserId.parse(it).getOrNull() } != null
                 ) OAuth2TokenValidatorResult.success()
                 else OAuth2TokenValidatorResult.failure(OAuth2Error("invalid_token"))
             },
@@ -53,15 +56,22 @@ class SecurityConfiguration {
     fun recordingChain(http: HttpSecurity): SecurityFilterChain {
         val converter = JwtAuthenticationConverter()
         converter.setJwtGrantedAuthoritiesConverter { jwt ->
-            jwt.recordingRoles().map { SimpleGrantedAuthority("ROLE_$it") }
+            if (jwt.isUploadGrant()) listOf(SimpleGrantedAuthority("ROLE_$UPLOAD_GRANT"))
+            else jwt.recordingRoles().map { SimpleGrantedAuthority("ROLE_$it") }
         }
         return http
             .authorizeHttpRequests { rules ->
                 rules.dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                     .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                     .requestMatchers(HttpMethod.GET, "/actuator/prometheus").permitAll()
-                    .requestMatchers(HttpMethod.GET, "/api/v1/catalog/**", "/api/v1/contributions/{id}",
-                        "/api/v1/contributions/{id}/takes/{n}/audio").hasAnyRole("CONTRIBUTOR", "SPECIALIST")
+                    .requestMatchers(HttpMethod.GET, "/api/v1/catalog/**", "/api/v1/contributions/{id}/takes/{n}/audio")
+                    .hasAnyRole("CONTRIBUTOR", "SPECIALIST")
+                    // A freed phone's upload grant: create, resume, send audio and submit its own older recordings.
+                    .requestMatchers(HttpMethod.POST, "/api/v1/contributions").hasAnyRole("CONTRIBUTOR", UPLOAD_GRANT)
+                    .requestMatchers(HttpMethod.GET, "/api/v1/contributions/{id}").hasAnyRole("CONTRIBUTOR", "SPECIALIST", UPLOAD_GRANT)
+                    .requestMatchers(HttpMethod.PATCH, "/api/v1/contributions/{id}").hasAnyRole("CONTRIBUTOR", UPLOAD_GRANT)
+                    .requestMatchers(HttpMethod.PUT, "/api/v1/contributions/{id}/takes/{n}/audio")
+                    .hasAnyRole("CONTRIBUTOR", UPLOAD_GRANT)
                     .requestMatchers("/api/v1/**").hasRole("CONTRIBUTOR")
                     .anyRequest().denyAll()
             }
@@ -94,4 +104,16 @@ class SecurityConfiguration {
 }
 
 internal fun Jwt.recordingRoles(): List<String> =
-    (claims["roles"] as? List<*>).orEmpty().filterIsInstance<String>().filter { it == "CONTRIBUTOR" || it == "SPECIALIST" }
+    if (isUploadGrant()) emptyList()
+    else (claims["roles"] as? List<*>).orEmpty().filterIsInstance<String>().filter { it == "CONTRIBUTOR" || it == "SPECIALIST" }
+
+/** Audience of the token identity gives a freed phone: it may only send recordings made before [uploadCutoff]. */
+internal const val UPLOAD_AUDIENCE = "nahuatl-corpus-uploads"
+internal const val UPLOAD_GRANT = "UPLOAD_GRANT"
+
+internal fun Jwt.isUploadGrant(): Boolean = audience.orEmpty().contains(UPLOAD_AUDIENCE)
+
+/** When the phone was freed; null for an ordinary token or a malformed grant. */
+internal fun Jwt.uploadCutoff(): Instant? =
+    if (!isUploadGrant()) null
+    else (claims["recorded_before"] as? Number)?.toLong()?.takeIf { it > 0 }?.let(Instant::ofEpochSecond)
